@@ -6,7 +6,7 @@ Adds two stealth pods under each outer wing of the C-75 Mercator, each one hidin
 laser and its capacitor fitted, the Mercator carries six Hammerheads instead of two. When they are done they come back
 to the Mercator, each into the bay or pod it came from, and are rearmed aboard.
 
-For the Steam copy of Nuclear Option, version 0.35. Needs Blueprinter; no other mod.
+For the Steam copy of Nuclear Option, version 0.35. Needs the mod loader BepInEx 5 and no other mod.
 
 ## Using it
 
@@ -14,7 +14,7 @@ In the loadout screen the Mercator has two new entries, **Wingtip Stealth Pods**
 Hammerhead and one goes under each wing. The small button above an entry splits it, so the left and right pods can carry
 different ones. The inner pods hang 3 m clear of the outer engines and 3 m from the outer pods.
 
-Five classes of Hammerhead are offered, in the pods and in the drop bays alike:
+Seven classes of Hammerhead are offered, in the pods and in the drop bays alike:
 
 | Class | In its inner bays | In its outer bays |
 |---|---|---|
@@ -23,8 +23,12 @@ Five classes of Hammerhead are offered, in the pods and in the drop bays alike:
 | Gunfighter | 2 cannon, 25 mm, 250 rounds each, that aim themselves some degrees to every side | 2 IRM-S2 |
 | Strike | 2 PAB-250LR glide bombs | 2 AGM-48 |
 | Jammer | 2 radar jammers, 80 km | 2 AGM-48 |
+| Guardian | 2 laser turrets | 2 IRM-S2 |
+| Radar Hunter | 2 ARAD-58 | 2 AGM-48 |
 
-All weapons are the game's own. The game's AI flies the drones and picks their targets by what they carry.
+The game's AI flies the drones and picks their targets by what they carry. The weapons are the game's own, but for two: the
+ARAD-58 is its ARAD-116 made smaller (140 kg, 32 km), because that is half a metre too long for the bay; the Guardian's
+turrets are the Mercator's nose laser at a fifth of its size, with a far weaker beam.
 
 They launch like the ones in the bays: choose the drone in the weapon list and fire. A drone of the same kind in the bays
 shares the same entry; the wing pods go first, the outer ones before the inner. The pod's doors open, the drone falls clear, and the pod shuts again: it has
@@ -36,6 +40,42 @@ drag and radar signature.
 
 Drones launched from the pods and from the bays are steered out to the side until they are well clear. Left to itself the
 game's drone climbs straight back up into the wing it dropped from.
+
+## Orders
+
+The wheel has six entries: attack my target, escort me, hold here, come home, hunt freely, choose drones. It opens with a key
+of its own (`WheelKey`, C) or out of the game's radial menu, by resting on *Hammerheads* for 0.3 s. *Choose drones* goes on
+through all of them, each class, and each drone while you rest on it; the next order is for those, then it is all of them again.
+
+- **Attack my target**: the targets you have selected, up to twelve, and no others. Drones that carry nothing that can hurt
+  them don't go, and Guardians stay unless you choose them. A target that isn't where it was last seen they look for for 45
+  seconds. Then they go back to what they did before.
+- **Escort me**: 180 m or more to the side of the Mercator. They leave their place for aircraft within 20 km and air defences
+  within 12 km of it. If the Mercator lands or flies slower than 95 m/s, they circle over it.
+- **Hold here**: a circle of 2.5 km round where the Mercator was, against what comes within 12 km of it.
+- **Come home**: back aboard, whatever they were doing.
+- **Hunt freely**: the game's own way, but no further than `HuntRadius` (40 km) from the Mercator. All start with this, the
+  Guardians with *escort me*.
+
+If their Mercator is lost, escorts and those that hold go back to the game's own AI one after the other, five seconds apart: all at
+once they would turn for the same base and could run into each other.
+
+Whatever their orders, drones that are out of weapons or low on fuel come home. One launched with a target selected goes for
+that first. The list on the screen (`ShowStatus`) shows ammunition as "2+2", inner bays first; "L85" is a Guardian's laser with
+85 % charge.
+
+## Guardians
+
+A Guardian watches for missiles on their way to its Mercator or to any of that Mercator's drones. Its two turrets, one under
+the nose and one on the back, each take the missile that would arrive first, from 7.5 km on, and burn it for about a second. The beam
+never fires with something friendly in its way. A full battery is enough for about four missiles; an empty one takes about half a
+minute to fill. The turrets fold in with the wheels down and before the clamp takes the drone. A Guardian goes home when it
+is low on fuel, or when told to.
+
+## Not into the ground
+
+Ten times a second a drone checks whether pulling up now would still clear the ground ahead, and if it is close, it does
+(`GroundGuard`).
 
 ## Liveries
 
@@ -84,8 +124,9 @@ arm is out; the pods still do.
 A drone lands at an air base as before if there is no room, its Mercator is lost or on the ground, or a part of it has been
 shot off.
 
-Settings, in `BepInEx\config\c75.mothership.cfg`: `Enabled` and `ReloadSeconds` under `[Recovery]`. In
-multiplayer the host's count. With recovery off, a pod breaks away with its first launch.
+Settings, in `BepInEx\config\c75.mothership.cfg`: `Enabled` and `ReloadSeconds` under `[Recovery]`; `WheelKey`, `HuntRadius`,
+`ShowStatus` and `GroundGuard` under `[Orders]`. In multiplayer the host's count, but for the key and the list. With recovery
+off, a pod breaks away with its first launch.
 
 ## What each pod costs
 
@@ -105,18 +146,44 @@ switches it to simpler physics. This happens without this mod too, and never to 
 
 ## Multiplayer
 
-It adds weapons to the game's list, so everyone in the game needs it.
+It adds weapons to the game's list, so everyone in the game needs it, in the same version. Tested with a host and one guest, two
+copies of the game on one PC (`src/SelfTestTwo.cs`), and with a server without a screen; not over the internet.
+
+The host flies all the drones, and carries out every player's orders. Two machines see each other's aircraft about a tenth of a
+second apart, twenty metres at a Mercator's speed. So for a guest's Mercator the host smooths its way, flies the drone under that,
+and tells everybody ten times a second where the drone is, seen from its arm. There it is drawn: on its way in, and in the first
+seconds after a launch.
 
 ## Install and remove
 
-`BepInEx\plugins\MercatorStealthPods\MercatorStealthPods.dll`. It isn't in NOMM's list; delete the folder to remove it.
+Two downloads, the same mod: `C-75-Mothership.zip` has BepInEx in it, for a game without mods; `MercatorStealthPods.dll` is for a
+game that has BepInEx already, with or without NOMM. It works anywhere under `BepInEx\plugins`. NOMM's *Add From Files* takes the
+DLL, not the zip. Delete it to remove the mod.
+
+It goes in as the last step of the game's loading screen (`src/Loaded.cs`), after Blueprinter's mods if there are any. Then
+
+- the main menu has a line with its name and version, under the game's. If it couldn't be added, because an update of the game
+  has moved something, there is a message instead (`src/Missing.cs`);
+- the version the game goes by has `_c75.mothership-v` and the mod's version added. The game lists and joins only games of its own
+  version, so players with and without the mod, or with different versions of it, don't end up in one game, where they
+  couldn't understand each other. Blueprinter does the same for its mods;
+- games hosted with it are marked as modded in the game's list.
+
+On a dedicated server, without a screen, the models have no paint. Everything else is the same.
 
 ## Build
 
 `dotnet build -c Release` in this folder. Paths to the game are in the project file.
 
 - `src/StealthPods.cs`, `src/PodModel.cs`: the pods, the new stations, the doors
-- `src/Hammerheads.cs`: the classes
+- `src/Hammerheads.cs`: the classes; `src/Missiles.cs`: the ARAD-58
+- `src/Flight.cs`: the drones a Mercator has out, their orders, and which targets they may have; `src/EscortPilot.cs`: flying beside
+  it or in a circle
+- `src/Wheel.cs`, `src/StatusPanel.cs`: the wheel (icons: `tools/wheel_icons.py`) and the list
+- `src/GuardLaser.cs`, `src/Shield.cs`: the Guardian's turrets, and the missiles they are for
+- `src/GroundGuard.cs`: not into the ground
+- `src/SelfTestTwo.cs`: the check with two players, two copies of the game on one machine
+- `src/Loaded.cs`, `src/Missing.cs`: when it goes in, and what the main menu says
 - `src/Pylon.cs`: the pylon and its paint
 - `src/PodPaint.cs`, `src/Paintwork.cs`: the pods' own skin, and the livery on it (`Paintwork.cs` uses nothing of Unity, so it can be
   tried outside the game)
@@ -134,12 +201,15 @@ It adds weapons to the game's list, so everyone in the game needs it.
   game's own model, so it isn't in this repository: take it from your own copy of the game (`p`: triangles x 3 x 3, metres;
   `uv`: triangles x 3 x 2). Only needed to change the model; the plugin builds without it.
 - `tools/clearance.py`: how near a rocking drone comes to the doors and walls, from what the self-test wrote down
-- `src/SelfTest.cs`, `src/TestPilot.cs`: the in-game check. Set `SelfTest = true` under `[Developer]` in
+- `src/SelfTest.cs`, `src/SelfTestOrders.cs`, `src/TestPilot.cs`: the in-game check. Set `SelfTest = true` under `[Developer]` in
   `BepInEx\config\c75.mothership.cfg`, then start the game: it opens a mission by itself.
   Results and pictures go to `BepInEx\MercatorStealthPods-selftest`.
+
+`python tools/pack.py` makes the zip for players, with BepInEx as its authors publish it. The release workflow runs the same.
 
 ## Models
 
 The pod (`tools/pod_model.py` writes `src/pod.bin`), the arrestor arm, its clamp and the grab point are this mod's own models, and so are
 the arm's texture and the pods' seams and hatches. What they are painted and lined with comes from the installed game when it
-starts: the Mercator's skin and its bays' lining, the pylon of the Alkyon AB-4 bomber, the bay doors and their sounds.
+starts: the Mercator's skin and its bays' lining, the pylon of the Alkyon AB-4 bomber, the bay doors and their sounds, the
+Mercator's laser turret, the ARAD-116.

@@ -120,12 +120,28 @@ namespace MercatorStealthPods
         /// <summary>Not this time: jaws open, and up out of its way.</summary>
         internal void LetGo() { if (Now == Phase.Closing) Go(Phase.Lowering); }
 
+        /// <summary>The Mercator and the drones are both flown on this machine: then the drone is where it should be to a hand's breadth.</summary>
+        private bool Here => Deck.Server && _hardpoint.part != null && _hardpoint.part.parentUnit != null && _hardpoint.part.parentUnit.LocalSim;
+        private Vector3 _drawnAt;
+        private Quaternion _drawnTurn;
+        private int _drawn = -9;
+
+        /// <summary>Just before a picture: where the drone is drawn, from here.</summary>
+        internal void Drawn()
+        {
+            if (Now != Phase.Closing || _on == null || _on.transform.parent == null) return;
+            var d = _on.transform.parent;
+            (_drawnAt, _drawnTurn, _drawn) = (transform.InverseTransformPoint(d.position), Quaternion.Inverse(transform.rotation) * d.rotation, Time.frameCount);
+        }
+
         /// <summary>The jaws are shut: from here on it is the bay's own (folding) drone, shown where the real one was.</summary>
         internal void Catch(Vector3 at, Quaternion turn)
         {
+            // of two aircraft that aren't both flown on this machine, one may be a step ahead of the other between two pictures: as they were drawn
+            if (!Here && Time.frameCount - _drawn < 4) (at, turn) = (transform.TransformPoint(_drawnAt), transform.rotation * _drawnTurn);
             Place(_unit, out var lie);
-            _aside = Vector3.ClampMagnitude(transform.InverseTransformPoint(at + turn * Grip) - GripAt(Reach), 0.6f);
-            LastMiss = _aside.magnitude;
+            _aside = Vector3.ClampMagnitude(transform.InverseTransformPoint(at + turn * Grip) - GripAt(Reach), Here ? 0.6f : 1.5f);
+            LastMiss = (transform.InverseTransformPoint(at + turn * Grip) - GripAt(Reach)).magnitude;
             var tilt = Quaternion.RotateTowards(Quaternion.identity, Quaternion.Inverse(transform.rotation) * turn * Quaternion.Inverse(lie), 8f).eulerAngles;
             _swing.Start(_aside, new Vector3(Mathf.DeltaAngle(0f, tilt.x), Mathf.DeltaAngle(0f, tilt.y), Mathf.DeltaAngle(0f, tilt.z)));
             // the arm takes the weight: its nose dips, and it starts to rock
@@ -179,7 +195,7 @@ namespace MercatorStealthPods
                     break;
             }
             // the clamp goes where the drone is, not the drone where the clamp is
-            var to = Now == Phase.Closing && _on != null ? Vector3.ClampMagnitude(transform.InverseTransformPoint(_on.Bar) - GripAt(Reach), 0.35f) : Vector3.zero;
+            var to = Now == Phase.Closing && _on != null ? Vector3.ClampMagnitude(transform.InverseTransformPoint(_on.Bar) - GripAt(Reach), Here ? 0.35f : 1.5f) : Vector3.zero;
             float soon = Now == Phase.Closing ? 12f * Mathf.Clamp01(_t / (0.7f * ReachTime)) : 2.5f;
             _aside = Vector3.Lerp(_aside, to, 1f - Mathf.Exp(-soon * Time.deltaTime));
             Work(Now == Phase.Down || (Now == Phase.Lowering && _depth > 0.5f * Wait) || (Now == Phase.Closing && _t < ReachTime) ? 1f : 0f);

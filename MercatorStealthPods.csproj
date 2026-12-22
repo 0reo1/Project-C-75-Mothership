@@ -1,11 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- Stealth pods for the C-75 Mercator's wings, each hiding a Q-4D Hammerhead, and more classes of Hammerhead. A BepInEx
-       plugin for the Steam copy of Nuclear Option (0.35); needs Blueprinter, no other mod. -->
+       plugin for the Steam copy of Nuclear Option (0.35); needs no other mod. -->
   <PropertyGroup>
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>MercatorStealthPods</AssemblyName>
     <RootNamespace>MercatorStealthPods</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -23,8 +23,10 @@
     <EmbeddedResource Include="src\pod.bin" LogicalName="pod.bin" />
     <EmbeddedResource Include="src\pod_normal.png" LogicalName="pod_normal.png" />
     <EmbeddedResource Include="src\pod_surface.jpg" LogicalName="pod_surface.jpg" />
+    <EmbeddedResource Include="src\wheel.png" LogicalName="wheel.png" />
     <Reference Include="$(Managed)\Assembly-CSharp.dll" Private="false" />
     <Reference Include="$(Managed)\Mirage.dll" Private="false" />
+    <Reference Include="$(Managed)\Rewired_Core.dll" Private="false" />
     <Reference Include="$(Managed)\UniTask.dll" Private="false" />
     <Reference Include="$(Managed)\Unity.TextMeshPro.dll" Private="false" />
     <Reference Include="$(Managed)\UnityEngine.dll" Private="false" />
@@ -32,6 +34,5 @@
     <Reference Include="$(Managed)\UnityEngine.UI.dll" Private="false" />
     <Reference Include="$(BepCore)\BepInEx.dll" Private="false" />
     <Reference Include="$(BepCore)\0Harmony.dll" Private="false" />
-    <Reference Include="$(Game)\BepInEx\plugins\com.nikkorap.blueprinter\Blueprinter_2.2.1.dll" Private="false" />
   </ItemGroup>
 </Project>

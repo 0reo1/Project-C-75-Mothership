@@ -57,7 +57,7 @@ namespace MercatorStealthPods
         internal static void Begin(Aircraft drone, MountedUnit from)
         {
             var rail = from.GetComponent<RailEnd>();
-            if (rail == null || rail.At < 0f || from.transform.parent == null) return;
+            if (GameManager.IsHeadless || rail == null || rail.At < 0f || from.transform.parent == null) return;
             var h = drone.gameObject.AddComponent<Handover>();
             h._frame = from.transform.parent;
             h._place = h._frame.InverseTransformPoint(drone.transform.position);

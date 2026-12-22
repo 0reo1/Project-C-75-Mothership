@@ -15,6 +15,13 @@ namespace MercatorStealthPods
         /// <summary>In the pod's frame (metres; the right wing's pod at <paramref name="at"/> in the Mercator's frame).</summary>
         internal static GameObject Make(GameObject mercator, Transform wing, Vector3 at, float top, float bottom, float front, float back, float width, out string note)
         {
+            if (GameManager.IsHeadless)                                         // nothing to see, and no graphics card to read the shape back from
+            {
+                var bare = new GameObject("Pylon", typeof(MeshFilter), typeof(MeshRenderer)) { layer = PhysicsLayers.CockpitAndExternal };
+                bare.transform.SetParent(Shelf(), false);
+                note = "without a screen, so without paint";
+                return bare;
+            }
             var bomber = Encyclopedia.Lookup.TryGetValue("FastBomber1", out var d) && d.unitPrefab != null ? d.unitPrefab : throw new InvalidOperationException("the Alkyon AB-4 wasn't found");
             var filter = bomber.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.sharedMesh != null && f.sharedMesh.name.StartsWith("fastBomber1_wingPylon")) ?? throw new InvalidOperationException("the AB-4 has no wing pylon");
             var shape = MeshCopy.Read(filter.sharedMesh);

@@ -1,0 +1,1021 @@
+// The self-test's second half: what the drones are told, and whether they do it.
+//   * wheel: the orders wheel as a player opens it, by our key and out of the game's own radial menu, and the list on the screen;
+//   * escort: six drones beside the Mercator, straight on and in a turn, then on their circles;
+//   * orders: one target picked among several: that one, and no other; then home.
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using BepInEx;
+using HarmonyLib;
+using NuclearOption.SavedMission;
+using UnityEngine;
+
+namespace MercatorStealthPods
+{
+    internal sealed partial class SelfTest
+    {
+        /// <summary>The game's encyclopedia, as a player opens it: through all its missiles, with a look at ours.</summary>
+        private IEnumerator Browse()
+        {
+            _dir = Path.Combine(Paths.BepInExRootPath, "MercatorStealthPods-selftest");
+            Directory.CreateDirectory(_dir);
+            _now = this; _log = new StreamWriter(Path.Combine(_dir, "selftest.txt"), false) { AutoFlush = true };
+            Plugin.SelfTestRun.Value = false;
+            Application.logMessageReceived += Heard;
+            FindFirstObjectByType<MainMenu>().SelectEncyclopedia();
+            EncyclopediaBrowser? book = null;
+            for (float end = Time.unscaledTime + 60f; book == null && Time.unscaledTime < end;) { yield return new WaitForSecondsRealtime(1f); book = SceneSingleton<EncyclopediaBrowser>.i; }
+            if (book == null) { Fail("no encyclopedia"); Finish(); yield break; }
+            yield return new WaitForSecondsRealtime(5f);
+            book.SelectMissiles();
+            yield return new WaitForSecondsRealtime(1f);
+            var name = (TMPro.TMP_Text)AccessTools.Field(typeof(EncyclopediaBrowser), "unitName").GetValue(book);
+            var list = (List<UnitDefinition>)AccessTools.Field(typeof(EncyclopediaBrowser), "browseList").GetValue(book);
+            var seen = new List<string>();
+            bool ours = false;
+            for (int i = 0; i < list.Count; i++)
+            {
+                seen.Add(name.text);
+                if (name.text.Contains("ARAD-58")) { ours = true; yield return new WaitForSecondsRealtime(1f); yield return Screen("encyclopedia"); }
+                book.NextUnit(false);
+                yield return new WaitForSecondsRealtime(0.35f);
+            }
+            Line($"Encyclopedia, {list.Count} missiles: {string.Join(", ", seen)}");
+            if (!ours) Fail("the ARAD-58 isn't in the encyclopedia");
+            if (_errors > 0) Fail($"{_errors} errors in the game's log, the first: {_error}");
+            Line(_failed.Count == 0 ? "RESULT: PASS" : "RESULT: FAIL - " + string.Join("; ", _failed));
+            Finish();
+        }
+
+        /// <summary>When the mod couldn't be added there is no mission to test in, only the message on the main menu: a picture of that.</summary>
+        internal static IEnumerator Look(string what)
+        {
+            yield return new WaitForSecondsRealtime(1.5f);
+            yield return new WaitForEndOfFrame();
+            var dir = Path.Combine(Paths.BepInExRootPath, "MercatorStealthPods-selftest");
+            Directory.CreateDirectory(dir);
+            var tex = ScreenCapture.CaptureScreenshotAsTexture();
+            File.WriteAllBytes(Path.Combine(dir, "missing.jpg"), tex.EncodeToJPG(85));
+            File.WriteAllText(Path.Combine(dir, "selftest.txt"), what + "\nDONE\n");
+            Plugin.SelfTestRun.Value = false;
+            if (Plugin.SelfTestQuit.Value) Application.Quit();
+        }
+
+        private static string List(Flight f) => string.Join("; ", f.Out.OrderBy(d => d.Number).Select(d => $"{d.Number} {d.Name} {d.Now}{(d.After != null ? " " + Hammerheads.Called(d.After) : "")} [{d.Craft.pilots[0]?.currentState?.GetType().Name}] {d.Arms} {d.Fuel * 100f:0}%"));
+
+        private IEnumerator Airborne(AircraftDefinition def, FactionHQ hq, Airbase? home, Loadout loadout, float up, System.Action<Aircraft, Flight, List<Aircraft>> then)
+        {
+            Aircraft? a = null;
+            Release();
+            yield return Spawn(def, _player, hq, home, loadout, x => a = x, new Vector3(0f, up, 0f));
+            if (a == null) { Fail("no Mercator for the orders"); yield break; }
+            Hold(a);
+            TestPilot.Take(a).Speed = 170f;
+            yield return Level(3f);
+            var drones = new List<Aircraft>();
+            yield return Out(a, drones);
+            yield return new WaitForSeconds(3f);
+            var f = Flight.Of(a);
+            if (drones.Count == 0) yield break;
+            if (f == null) { Fail("the Mercator keeps no list of its drones"); yield break; }
+            Line($"  {drones.Count} launched, on the list: {List(f)}");
+            if (f.Out.Count != drones.Count) Fail($"{f.Out.Count} on the list, {drones.Count} launched");
+            then(a, f, drones);
+        }
+
+        private int _homeSaid;
+        private static PersistentID Unseen;
+        private static bool Blind(PersistentID id) => !id.Equals(Unseen);
+
+        /// <summary>Takes a missile out of the world, but not in the same moment: for up to a second the game's cockpit screen still looks at it.</summary>
+        private static void Away(Missile m)
+        {
+            m.Networkdisabled = true;
+            m.transform.position += Vector3.up * 9000f;
+            if (m.rb != null) m.rb.position = m.transform.position;
+            Destroy(m.gameObject, 2.5f);
+        }
+
+        // ---------- the wheel, and the list ----------
+
+        private IEnumerator WheelTest(AircraftDefinition def, FactionHQ hq, Airbase? home, HardpointSet[] sets)
+        {
+            Aircraft a = null!; Flight f = null!;
+            yield return Airborne(def, hq, home, Loadout(sets, full: true), 1200f, (x, y, _) => (a, f) = (x, y));
+            if (f == null) yield break;
+            var menu = SceneSingleton<RadialMenuMain>.i;
+            if (menu == null) { Fail("no radial menu"); yield break; }
+            // from the cockpit: in the outside views the game hides its HUD, and its menu with it
+            var cams = SceneSingleton<CameraStateManager>.i;
+            cams.SetFollowingUnit(a);
+            cams.SwitchState(cams.cockpitState);
+            yield return new WaitForSecondsRealtime(1f);
+            Line("The list on the screen:\n" + StatusPanel.Shown);
+            if (!StatusPanel.Shown.Contains("HAMMERHEADS") || f.Out.Any(d => !StatusPanel.Shown.Contains($"{d.Number} {d.Name}"))) Fail("the list on the screen isn't right");
+            yield return Screen("orders list");
+            // our key must be one the game leaves free: what each key does there by default
+            var keys = new List<(KeyCode key, string does)>();
+            foreach (var category in Rewired.ReInput.mapping.MapCategories)
+                foreach (var layout in Rewired.ReInput.mapping.KeyboardLayouts)
+                    if (Rewired.ReInput.mapping.GetKeyboardMapInstance(category.id, layout.id) is Rewired.KeyboardMap map)
+                        foreach (var e in map.AllMaps) keys.Add((e.keyCode, $"{(e.modifierKeyFlags != Rewired.ModifierKeyFlags.None ? e.modifierKeyFlags + "+" : "")}{Rewired.ReInput.mapping.GetAction(e.actionId)?.name}"));
+            Line("Keys of the game: " + string.Join(", ", keys.GroupBy(k => k.key).OrderBy(g => g.Key.ToString()).Select(g => $"{g.Key} {string.Join("/", g.Select(k => k.does).Distinct())}")));
+            var taken = keys.Where(k => k.key == (KeyCode)Plugin.WheelKey.DefaultValue).Select(k => k.does).Distinct().ToList();
+            if (keys.Count == 0 || taken.Count > 0) Fail(keys.Count == 0 ? "the game's keys can't be read" : $"the key {Plugin.WheelKey.DefaultValue} is the game's own: {string.Join(", ", taken)}");
+            // by our key: hold, point at "escort", let go
+            Wheel.TestHold = true;
+            yield return new WaitForSecondsRealtime(0.6f);
+            if (!Wheel.IsOpen) Fail("the wheel didn't open by its key");
+            Line($"Wheel open: {Wheel.IsOpen}, in the middle: {Wheel.Text.Replace('\n', ' ')}");
+            Wheel.TestPoint = new Vector2(0.9f, 0.5f);
+            yield return new WaitForSecondsRealtime(0.5f);
+            Line($"  pointing right: {Wheel.Text}");
+            if (Wheel.Text != "Escort me") Fail($"pointing at \"Escort me\" shows \"{Wheel.Text}\"");
+            yield return Screen("orders wheel by key");
+            Wheel.TestHold = false;
+            yield return new WaitForSecondsRealtime(0.4f);
+            Wheel.TestPoint = null;
+            if (f.Out.Any(d => d.Standing != Order.Escort)) Fail("the order from the wheel wasn't given to all of them");
+            // choosing: resting on it goes on through them; the order then is for that one only
+            Wheel.TestHold = true;
+            Wheel.TestPoint = new Vector2(-0.8f, 0.55f);
+            yield return new WaitForSecondsRealtime(1.3f);
+            Line($"  resting on \"choose\": {Wheel.Text.Replace('\n', ' ')}");
+            yield return Screen("orders wheel choosing");
+            int picked = f.Out.Count(f.Picked);
+            Wheel.TestPoint = new Vector2(0f, -1f);
+            yield return new WaitForSecondsRealtime(0.3f);
+            string chosen = Wheel.Text;
+            Wheel.TestHold = false;
+            yield return new WaitForSecondsRealtime(0.4f);
+            Wheel.TestPoint = null;
+            int homeward = f.Out.Count(d => d.Homeward);
+            Line($"  then \"{chosen}\" to {picked}: {homeward} were told");
+            if (picked == f.Out.Count || homeward != picked) Fail("the order didn't go to the ones chosen");
+            // out of the game's own menu: rest on our entry
+            var state = AccessTools.Field(typeof(RadialMenuMain), "currentState");
+            var selected = AccessTools.Field(typeof(RadialMenuMain), "selectedAction");
+            menu.OpenMenu();
+            var entries = (List<RadialMenuAction>)AccessTools.Field(typeof(RadialMenuMain), "allowedActionsMain").GetValue(menu);
+            Line("Radial menu: " + string.Join(", ", entries.Select(e => e.DisplayName)));
+            var ours = entries.FirstOrDefault(e => e.DisplayName == "Hammerheads");
+            if (ours == null) { Fail("the radial menu has no entry for the Hammerheads"); yield break; }
+            // (nobody holds the button in a test: the menu's own part of it is stopped, ours runs)
+            for (float end = Time.unscaledTime + 0.25f; Time.unscaledTime < end;) { state.SetValue(menu, RadialMenuMain.RadialMenuType.Main); selected.SetValue(menu, ours); ours.Hover(); yield return new WaitForEndOfFrame(); }
+            yield return Screen("radial menu entry");
+            bool opened = false;
+            for (float end = Time.unscaledTime + 0.5f; Time.unscaledTime < end && !opened;) { state.SetValue(menu, RadialMenuMain.RadialMenuType.Main); selected.SetValue(menu, ours); Wheel.After(menu); opened = Wheel.IsOpen; yield return null; }
+            Line($"  resting on Hammerheads opens the orders: {opened}");
+            if (!opened) Fail("the orders don't open out of the radial menu");
+            menu.CloseMenu();
+            yield return new WaitForSecondsRealtime(0.6f);
+            yield return PadTest(f, menu);
+            Release();
+        }
+
+        /// <summary>A gamepad that isn't there: what the game reads from it.</summary>
+        private static class Pad
+        {
+            internal static bool On, Pressed, Held;
+            internal static Vector2 Stick;
+            private static bool Button(string actionName, ref bool __result) { if (!On || actionName != "Radial Menu") return true; __result = Held; return false; }
+            private static bool Timed(string actionName, ref bool __result) { if (!On || actionName != "Radial Menu") return true; (__result, Pressed) = (Pressed, false); return false; }
+            private static bool Axis(string actionName, ref float __result)
+            {
+                if (!On || !actionName.StartsWith("Radial Menu")) return true;
+                __result = actionName.EndsWith("Horizontal") ? Stick.x : -Stick.y;
+                return false;
+            }
+            internal static void Plug(Harmony harmony)
+            {
+                HarmonyMethod By(string name) => new HarmonyMethod(AccessTools.Method(typeof(Pad), name));
+                harmony.Patch(AccessTools.Method(typeof(Rewired.Player), "GetButton", new[] { typeof(string) }), By(nameof(Button)));
+                harmony.Patch(AccessTools.Method(typeof(Rewired.Player), "GetButtonTimedPressDown", new[] { typeof(string), typeof(float) }), By(nameof(Timed)));
+                harmony.Patch(AccessTools.Method(typeof(Rewired.Player), "GetAxis", new[] { typeof(string) }), By(nameof(Axis)));
+            }
+        }
+
+        /// <summary>The orders as with a gamepad: hold the button, push the stick to Hammerheads, rest there, back to the middle, to an order, let go.</summary>
+        private IEnumerator PadTest(Flight f, RadialMenuMain menu)
+        {
+            if (PlayerSettings.radialControl != 0) { Line($"Gamepad: the radial menu is set to control {PlayerSettings.radialControl} here, not to a stick; not checked."); yield break; }
+            var harmony = new Harmony(Plugin.Guid + ".pad");
+            Pad.Plug(harmony);
+            IEnumerator Into()
+            {
+                (Pad.On, Pad.Pressed, Pad.Held, Pad.Stick) = (true, true, true, Vector2.zero);
+                yield return new WaitForSecondsRealtime(0.3f);
+                var entries = (List<RadialMenuAction>)AccessTools.Field(typeof(RadialMenuMain), "allowedActionsMain").GetValue(menu);
+                int at = entries.FindIndex(e => e.DisplayName == "Hammerheads");
+                float angle = at * 360f / entries.Count * Mathf.Deg2Rad;
+                Pad.Stick = new Vector2(Mathf.Sin(angle), Mathf.Cos(angle)) * 0.95f;
+                yield return new WaitForSecondsRealtime(0.15f);
+                string first = Wheel.Text;
+                yield return new WaitForSecondsRealtime(0.5f);
+                Line($"Gamepad: the stick to {angle * Mathf.Rad2Deg:0} degrees: \"{first}\", then the orders {(Wheel.IsOpen ? "open" : "DON'T open")}: {Wheel.Text.Replace('\n', ' ')}");
+                if (first != "Hammerheads" || !Wheel.IsOpen) Fail("the orders don't open with a gamepad");
+                Pad.Stick = Vector2.zero;
+                yield return new WaitForSecondsRealtime(0.2f);
+            }
+            yield return Into();
+            float hold = 120f * Mathf.Deg2Rad;
+            Pad.Stick = new Vector2(Mathf.Sin(hold), Mathf.Cos(hold)) * 0.95f;
+            yield return new WaitForSecondsRealtime(0.25f);
+            string text = Wheel.Text;
+            Pad.Held = false;
+            yield return new WaitForSecondsRealtime(0.4f);
+            Line($"  then to 120 degrees: \"{text}\"; let go: {f.Out.Count(d => d.Standing == Order.Hold)} of {f.Out.Count} hold, the menu is {(Wheel.IsOpen ? "still OPEN" : "closed")}");
+            if (text != "Hold here" || f.Out.Any(d => d.Standing != Order.Hold) || Wheel.IsOpen) Fail("the order from the gamepad didn't arrive");
+            // one class only: rest on "choose", then the order; and let go of nothing: no order
+            yield return Into();
+            float choose = 300f * Mathf.Deg2Rad, escort = 60f * Mathf.Deg2Rad;
+            Pad.Stick = new Vector2(Mathf.Sin(choose), Mathf.Cos(choose)) * 0.95f;
+            yield return new WaitForSecondsRealtime(1.0f);
+            string who = Wheel.Text.Replace('\n', ' ');
+            int picked = f.Out.Count(f.Picked);
+            Pad.Stick = Vector2.zero;
+            yield return new WaitForSecondsRealtime(0.15f);
+            Pad.Stick = new Vector2(Mathf.Sin(escort), Mathf.Cos(escort)) * 0.95f;
+            yield return new WaitForSecondsRealtime(0.25f);
+            Pad.Held = false;
+            yield return new WaitForSecondsRealtime(0.4f);
+            int told = f.Out.Count(d => d.Standing == Order.Escort);
+            Line($"  resting on choose: {who}; then escort: {told} of {f.Out.Count} told");
+            if (picked == f.Out.Count || told != picked) Fail("choosing with the gamepad doesn't work");
+            yield return Into();
+            Pad.Held = false;
+            yield return new WaitForSecondsRealtime(0.4f);
+            if (Wheel.IsOpen || f.Out.Count(d => d.Standing == Order.Escort) != told) Fail("letting go in the middle wasn't harmless");
+            Pad.On = false;
+            harmony.UnpatchSelf();
+        }
+
+        // ---------- beside the Mercator, and on the circle ----------
+
+        private IEnumerator EscortTest(AircraftDefinition def, FactionHQ hq, Airbase? home, HardpointSet[] sets)
+        {
+            Aircraft a = null!; Flight f = null!; List<Aircraft> drones = null!;
+            yield return Airborne(def, hq, home, Loadout(sets, full: true), 1500f, (x, y, z) => (a, f, drones) = (x, y, z));
+            if (f == null) yield break;
+            Line("Escort: " + f.Give(Order.Escort));
+            Time.timeScale = 2.5f;
+            float near = 9999f, apart = 9999f;
+            string nearest = "";
+            IEnumerator Watch(float seconds, bool measure)
+            {
+                (near, apart) = (9999f, 9999f);
+                for (float t0 = Time.time, next = 0f; Time.time - t0 < seconds;)
+                {
+                    foreach (var d in f.Out)
+                    {
+                        float m = Vector3.Distance(d.Craft.transform.position, a.transform.position);
+                        if (measure && Time.timeSinceLevelLoad - d.LaunchedAt > 14f && m < near) (near, nearest) = (m, $"{d.Number} {Rel(a, d.Craft)}");
+                        foreach (var e in f.Out) if (e != d) apart = Mathf.Min(apart, Vector3.Distance(d.Craft.transform.position, e.Craft.transform.position));
+                    }
+                    if (Time.time - t0 > next) { next += 15f; Line($"  {Time.time - t0:0} s: {string.Join("; ", f.Out.Select(d => $"{d.Number} {Rel(a, d.Craft)} {d.Craft.speed:0} m/s {(d.Craft.pilots[0].currentState is EscortPilot p ? $"off {p.Off:0} m" : d.Craft.pilots[0].currentState?.GetType().Name)}"))} | Mercator {a.speed:0} m/s bank {Bank(a):0}"); }
+                    yield return new WaitForFixedUpdate();
+                }
+            }
+            float Off(Drone d) => d.Craft.pilots[0].currentState is EscortPilot p ? p.Off : 9999f;
+            yield return Watch(100f, true);
+            Line($"  beside the Mercator after 100 s: {string.Join(", ", f.Out.Select(d => $"{Off(d):0} m off"))}; nearest to it {near:0} m ({nearest}), to each other {apart:0} m");
+            if (f.Out.Count != drones.Count || f.Out.Any(d => Off(d) > 60f)) Fail("an escort isn't in its place");
+            if (near < 90f) Fail($"an escort came within {near:0} m of the Mercator");
+            Time.timeScale = 1f;
+            yield return Snap("escort from ahead", a.transform.TransformPoint(new Vector3(150f, 60f, 330f)), a.transform.position, 60f);
+            yield return Snap("escort from the cockpit", a.transform.TransformPoint(new Vector3(0f, 6f, 20f)), a.transform.TransformPoint(new Vector3(180f, 25f, 100f)), 50f);
+            Time.timeScale = 2.5f;
+            TestPilot.Take(a).Bank = 28f;
+            yield return Watch(60f, true);
+            Line($"  in a turn, 28 degrees of bank: {string.Join(", ", f.Out.Select(d => $"{Off(d):0} m off"))}; nearest to it {near:0} m ({nearest}), to each other {apart:0} m");
+            if (f.Out.Any(d => Off(d) > 160f)) Fail("an escort can't keep up in a turn");
+            if (near < 80f) Fail($"in the turn an escort came within {near:0} m of the Mercator");
+            TestPilot.Take(a).Bank = 0f;
+            Line("Hold: " + f.Give(Order.Hold));
+            yield return Watch(110f, false);
+            Line($"  on the circle after 110 s: {string.Join(", ", f.Out.Select(d => $"{Off(d):0} m off, {d.Craft.GlobalPosition().y - d.Point.y:0} m above, {FastMath.Distance(d.Craft.GlobalPosition(), d.Point):0} m from the middle"))}; nearest to each other {apart:0} m; the Mercator is {FastMath.Distance(a.GlobalPosition(), f.Out[0].Point) / 1000f:0.0} km away");
+            if (f.Out.Any(d => Off(d) > 350f)) Fail("a drone doesn't hold on its circle");
+            if (apart < 15f) Fail($"two drones came within {apart:0} m of each other");
+            // and when their Mercator is lost: they fight on, or find themselves a base
+            f.Give(Order.Escort);
+            yield return new WaitForSeconds(3f);
+            var left = f.Out.Select(d => d.Craft).ToList();
+            foreach (var pilot in a.pilots) if (pilot != null) pilot.SwitchState(null);
+            // the game's camera hangs on what it follows, and would be cleared away with the wreck
+            if (SceneSingleton<CameraStateManager>.i != null) SceneSingleton<CameraStateManager>.i.SetFollowingUnit(left[0]);
+            a.NetworkunitState = Unit.UnitState.Destroyed; a.Networkdisabled = true;
+            float close = float.MaxValue;
+            for (float t0 = Time.time; Time.time - t0 < 55f;)
+            {
+                foreach (var x in left) foreach (var y in left) if (x != null && y != null && x != y && !x.disabled && !y.disabled) close = Mathf.Min(close, Vector3.Distance(x.transform.position, y.transform.position));
+                yield return new WaitForFixedUpdate();
+            }
+            Line($"  55 s after the Mercator is lost: {string.Join(", ", left.Select(d => d == null || d.disabled ? "LOST" : $"{d.pilots[0].currentState?.GetType().Name} {d.radarAlt:0} m up"))}; never nearer to each other than {close:0} m; {f.Out.Count} on the list");
+            if (left.Any(d => d == null || d.disabled) || f.Out.Count > 0) Fail("the escorts didn't get over the loss of their Mercator");
+            if (left.Any(d => d != null && !d.disabled && d.pilots[0].currentState is EscortPilot)) Fail("an escort still waits for its lost Mercator");
+            Time.timeScale = 1f;
+            Release();
+        }
+
+        // ---------- one target, no other; and home ----------
+
+        private IEnumerator OrdersTest(AircraftDefinition def, FactionHQ hq, Airbase? home, HardpointSet[] sets)
+        {
+            var enemy = FactionRegistry.HQLookup.Values.FirstOrDefault(h => h != null && h != hq);
+            if (enemy == null) { Fail("no enemy"); yield break; }
+            Aircraft a = null!; Flight f = null!; List<Aircraft> drones = null!;
+            var strike = StealthPods.Mounts.First(m => m.jsonKey.StartsWith(Hammerheads.Strike));
+            yield return Airborne(def, hq, home, new Loadout(sets.Select(x => new Loadout.Mount(StealthPods.Is(x) ? strike : null!)).ToList()), 900f, (x, y, z) => (a, f, drones) = (x, y, z));
+            if (f == null) yield break;
+            // six trucks 9 km ahead, all of them known; one is the target
+            var units = Trucks(a, enemy, 6, out var kind);
+            var right = Vector3.Cross(Vector3.up, Vector3.ProjectOnPlane(a.transform.forward, Vector3.up).normalized);
+            if (units.Count < 4) { Fail("no ground for the targets"); yield break; }
+            Line("Told to escort first: " + f.Give(Order.Escort));
+            // as orders arrive from another player: all of it but the wire
+            int messages = 0;
+            void Wire(byte station, Unit? about, GlobalPosition at) { messages++; if (station < a.weaponStations.Count || !Flight.Heard(a, station, about, at)) Fail("an order wasn't taken for one"); }
+            var some = f.Out.Take(2).ToList();
+            Flight.Send(Order.Hold, Flight.Mask(some), new List<Unit>(), Wire);
+            bool held = some.All(d => d.Standing == Order.Hold) && f.Out.Skip(2).All(d => d.Standing == Order.Escort) && FastMath.Distance(some[0].Point, a.GlobalPosition()) < 50f;
+            Flight.Send(Order.Attack, Flight.Mask(f.Out), units.Cast<Unit>().ToList(), Wire);
+            bool attack = f.Out.All(d => d.Targets.Count == units.Count && units.All(u => d.Targets.Contains(u)));
+            Flight.Send(Order.Escort, Flight.Mask(f.Out), new List<Unit>(), Wire);
+            Line($"Orders from another player: two of {f.Out.Count} hold: {held}; all attack {units.Count} targets: {attack}; {messages} messages");
+            if (!held || !attack || f.Out.Any(d => d.Standing != Order.Escort || d.Targets.Count > 0) || messages != units.Count + 2) Fail("orders from another player don't arrive as they were given");
+            Line("Attack with nothing selected: " + f.Give(Order.Attack));
+            yield return new WaitForSeconds(6f);
+            foreach (var u in units) hq.RpcUpdateTrackingInfo(u.persistentID);
+            var target = units[2];
+            a.weaponManager.ClearTargetList();
+            a.weaponManager.AddTargetList(target);
+            string said = f.Give(Order.Attack);
+            Line($"Attack: {said}; {units.Count} {kind.unitName} 9 km ahead, the target is number 3");
+            if (!f.Out.Any(d => d.Targets.Contains(target))) Fail("nobody took the order");
+            Time.timeScale = 2.5f;
+            float t0 = Time.time, seen = 0f, done = -1f; int wrong = 0;
+            while (Time.time - t0 < 150f && done < 0f)
+            {
+                if (Time.time > seen) { seen = Time.time + 1.5f; foreach (var u in units) if (u != null && !u.disabled) hq.RpcUpdateTrackingInfo(u.persistentID); }
+                wrong += f.Out.Count(d => d.After != null && d.After != target);
+                if (target == null || target.disabled) done = Time.time - t0;
+                yield return new WaitForFixedUpdate();
+            }
+            Line($"  the target {(done < 0f ? "is still there" : $"was destroyed after {done:0} s")}; others lost: {units.Count(u => u != target && (u == null || u.disabled))}; looks at another one: {wrong}");
+            if (done < 0f) Fail("the target ordered wasn't destroyed");
+            if (units.Any(u => u != target && (u == null || u.disabled)) || wrong > 0) Fail("a drone went for a target it wasn't given");
+            // back to what they were told before
+            yield return new WaitForSeconds(25f);
+            Line("  25 s later: " + List(f));
+            if (f.Out.Any(d => d.Now != Doing.Escorting && d.Now != Doing.Returning && d.Now != Doing.Approach)) Fail("they didn't go back to escorting");
+            // one that hides: it was seen, then never again, and isn't there any more when they come
+            var hidden = units.FirstOrDefault(u => u != null && !u.disabled);
+            if (hidden != null)
+            {
+                var blind = new Harmony(Plugin.Guid + ".blind");
+                a.weaponManager.ClearTargetList();
+                a.weaponManager.AddTargetList(hidden);
+                hq.RpcUpdateTrackingInfo(hidden.persistentID);
+                yield return new WaitForSeconds(0.5f);
+                Line("Attack one that hides: " + f.Give(Order.Attack));
+                Unseen = hidden.persistentID;
+                blind.Patch(AccessTools.Method(typeof(FactionHQ), nameof(FactionHQ.RpcUpdateTrackingInfo)), new HarmonyMethod(AccessTools.Method(typeof(SelfTest), nameof(Blind))));
+                yield return new WaitForSeconds(5f);
+                hidden.transform.position += Vector3.up * 3f - right * 30000f;
+                float from = Time.time;
+                Time.timeScale = 2.5f;
+                while (Time.time - from < 240f && f.Out.Any(d => d.Targets.Count > 0)) yield return new WaitForFixedUpdate();
+                yield return new WaitForSeconds(3f);
+                Line($"  given up after {Time.time - from - 3f:0} s; {f.Out.Count(d => d.Craft.pilots[0].currentState is EscortPilot)} of {f.Out.Count} on their way back beside the Mercator");
+                if (f.Out.Any(d => d.Targets.Count > 0 || !(d.Craft.pilots[0].currentState is EscortPilot))) Fail("they look for a target nobody sees for ever");
+                blind.UnpatchSelf();
+            }
+            foreach (var u in units) if (u != null) Destroy(u.gameObject);
+            Deck.TestReload = 10f;
+            var deck = a.GetComponent<Deck>();
+            string Where() => string.Join(", ", f.Out.Select(d => $"{d.Number} {Vector3.Distance(d.Craft.transform.position, a.transform.position) / 1000f:0.0} km {d.Craft.speed:0} m/s {d.Now}"));
+            Line("Home: " + f.Give(Order.Home) + "; from " + Where());
+            Time.timeScale = 2.5f;
+            float most = f.Out.Max(d => Vector3.Distance(d.Craft.transform.position, a.transform.position));
+            // (the Mercator flies away from them all the while)
+            for (t0 = Time.time; Time.time - t0 < 200f + most / 40f && f.Out.Count > 0;)
+            {
+                if (Time.time - t0 > 60f * _homeSaid) { _homeSaid++; Line($"    {Time.time - t0:0} s: {Where()}; Mercator {a.speed:0} m/s"); }
+                yield return new WaitForFixedUpdate();
+            }
+            Line($"  all aboard after {Time.time - t0:0} s: {deck.Recovered} recovered, {f.Out.Count} still out");
+            if (deck.Recovered != drones.Count) Fail($"{deck.Recovered} of {drones.Count} came home when told to");
+            Deck.TestReload = 0f;
+            Time.timeScale = 1f;
+            Release();
+        }
+
+        // ---------- launched at targets ----------
+
+        /// <summary>Trucks of the enemy's, some 9 km ahead, at least 250 m apart.</summary>
+        private static List<GroundVehicle> Trucks(Aircraft a, FactionHQ enemy, int count, out VehicleDefinition kind)
+        {
+            Vector3 ahead = Vector3.ProjectOnPlane(a.transform.forward, Vector3.up).normalized, right = Vector3.Cross(Vector3.up, ahead);
+            kind = Encyclopedia.i.vehicles.Where(v => v != null && v.unitPrefab != null && v.unitPrefab.GetComponent<GroundVehicle>() != null && v.roleIdentity.antiAir < 0.1f).OrderBy(v => v.armorTier).First();
+            var units = new List<GroundVehicle>();
+            for (int ring = 0; ring < 80 && units.Count < count; ring++)
+            {
+                float angle = ring * 2.4f, away = 300f * Mathf.Sqrt(ring);
+                var top = a.transform.position + ahead * (9000f + Mathf.Cos(angle) * away) + right * (Mathf.Sin(angle) * away) + Vector3.up * 3000f;
+                if (!Physics.Raycast(top, Vector3.down, out var hit, 9000f, (int)PhysicsLayers.StaticsMask | (int)PhysicsLayers.WaterMask) || hit.normal.y < 0.97f || hit.point.y < Datum.LocalSeaY + 2f || units.Any(u => Vector3.Distance(u.transform.position, hit.point) < 250f)) continue;
+                var one = NetworkSceneSingleton<Spawner>.i.SpawnVehicle(kind.unitPrefab, (hit.point + Vector3.up * kind.spawnOffset.y).ToGlobalPosition(), Quaternion.LookRotation(right, Vector3.up), Vector3.zero, enemy, $"Self-test target {units.Count}", 1f, true, null);
+                if (one != null) units.Add(one);
+            }
+            return units;
+        }
+
+        /// <summary>As a player does it: two targets selected, the drones in the weapon list, fire. One goes for each.</summary>
+        private IEnumerator AimedTest(AircraftDefinition def, FactionHQ hq, Airbase? home, HardpointSet[] sets)
+        {
+            var enemy = FactionRegistry.HQLookup.Values.FirstOrDefault(h => h != null && h != hq);
+            if (enemy == null) { Fail("no enemy"); yield break; }
+            var strike = StealthPods.Mounts.First(m => m.jsonKey.StartsWith(Hammerheads.Strike));
+            Aircraft? a = null;
+            Release();
+            yield return Spawn(def, _player, hq, home, new Loadout(sets.Select(x => new Loadout.Mount(StealthPods.Is(x) ? strike : null!)).ToList()), x => a = x, new Vector3(0f, 900f, 0f));
+            if (a == null) { Fail("no Mercator to launch from"); yield break; }
+            Hold(a);
+            TestPilot.Take(a).Speed = 170f;
+            yield return Level(3f);
+            var units = Trucks(a, enemy, 3, out var kind);
+            var station = a.weaponStations.FirstOrDefault(s => s.Weapons.Any(w => w is MountedUnit));
+            var f = Flight.Of(a);
+            if (units.Count < 3 || station == null || f == null) { Fail("nothing to launch, or nothing to launch it at"); yield break; }
+            foreach (var u in units) hq.RpcUpdateTrackingInfo(u.persistentID);
+            a.weaponManager.ClearTargetList();
+            a.weaponManager.AddTargetList(units[0]);
+            a.weaponManager.AddTargetList(units[1]);
+            a.weaponManager.SetActiveStation(station.Number);
+            a.weaponManager.Fire();
+            yield return new WaitForSeconds(9f);
+            string Of(Unit? u) => u == null ? "nothing" : u is GroundVehicle v && units.Contains(v) ? $"truck {units.IndexOf(v) + 1}" : Hammerheads.Called(u);
+            Line($"Two trucks selected of three, one trigger pull: {f.Out.Count} launched: {string.Join("; ", f.Out.Select(d => $"{d.Number} {d.Now} {Of(d.After)}, told: {string.Join(", ", d.Targets.Select(Of))}"))}");
+            if (f.Out.Count != 2 || f.Out.Any(d => d.Targets.Count != 1) || !units.Take(2).All(u => f.Out.Any(d => d.Targets.Contains(u)))) Fail("the drones weren't given the targets they were launched at");
+            Time.timeScale = 2.5f;
+            float t0 = Time.time, seen = 0f, done = -1f;
+            int wrong = 0;
+            while (Time.time - t0 < 150f && done < 0f)
+            {
+                if (Time.time > seen) { seen = Time.time + 1.5f; foreach (var u in units) if (u != null && !u.disabled) hq.RpcUpdateTrackingInfo(u.persistentID); }
+                wrong += f.Out.Count(d => d.Targets.Count > 0 && d.After != null && !d.Targets.Contains(d.After));
+                if (units.Take(2).All(u => u == null || u.disabled)) done = Time.time - t0;
+                yield return new WaitForFixedUpdate();
+            }
+            Line($"  both {(done < 0f ? "are NOT destroyed" : $"destroyed after {done:0} s")}; looks at another one first: {wrong}; then: {List(f)}");
+            if (done < 0f || wrong > 0) Fail("drones launched at targets don't go for those first");
+            foreach (var u in units) if (u != null) Destroy(u.gameObject);
+            Time.timeScale = 1f;
+            Release();
+        }
+
+        // ---------- missiles at the Mercator, with Guardians and without ----------
+
+        private IEnumerator ShieldTest(AircraftDefinition def, FactionHQ hq, Airbase? home, HardpointSet[] sets)
+        {
+            var enemy = FactionRegistry.HQLookup.Values.FirstOrDefault(h => h != null && h != hq);
+            if (enemy == null || !Encyclopedia.Lookup.TryGetValue("trainer", out var from) || !(from is AircraftDefinition shooter)) { Fail("no enemy to shoot"); yield break; }
+            var guard = StealthPods.Mounts.First(m => m.jsonKey.StartsWith(Hammerheads.Guardian));
+            var kinds = new[] { "AAM2", "AAM1", "AAM3", "AAM4" }.Where(k => Encyclopedia.Lookup.ContainsKey(k)).Select(k => (MissileDefinition)Encyclopedia.Lookup[k]).ToArray();
+            var health = AccessTools.Field(typeof(Missile), "hitpoints");
+            foreach (bool guarded in new[] { true, false })
+            {
+                Aircraft a = null!; Flight f = null!; List<Aircraft> drones = null!;
+                yield return Airborne(def, hq, home, new Loadout(sets.Select(x => new Loadout.Mount(guarded && StealthPods.Is(x) && x.name.StartsWith("Left") ? guard : null!)).ToList()), 1500f, (x, y, z) => (a, f, drones) = (x, y, z));
+                if (guarded && f == null) yield break;
+                if (a == null) { a = _held.LastOrDefault()!; if (a == null) yield break; }
+                if (guarded)
+                {
+                    if (f!.Out.Any(d => d.Standing != Order.Escort)) Fail("a Guardian doesn't escort by itself");
+                    var first = f.Out[0].Craft;
+                    var balls = f.Out[0].Lasers;
+                    Line($"  its lasers: {string.Join("; ", balls.Select(b => $"{(b.Top ? "upper" : "lower")} out {b.Out:0.0}, on the mount {b.transform.parent.name}, station {first.weaponStations.FindIndex(s => s.Weapons.Contains(b.Laser))}"))}; stations {string.Join(", ", first.weaponStations.Select(s => $"{s.WeaponInfo.weaponName} x{s.Ammo}"))}; battery {first.GetPowerSupply().GetChargeKJ():0}");
+                    if (balls.Length != 2) Fail($"{balls.Length} lasers on a Guardian, not 2");
+                    for (int k = 0; k < 2; k++)
+                    {
+                        float yaw = k * 150f, pitch = k == 0 ? -16f : 22f;
+                        yield return Snap($"guardian {(k == 0 ? "below" : "above")}", first.transform.TransformPoint(Quaternion.Euler(-pitch, yaw, 0f) * new Vector3(0f, 0f, 7.5f) + new Vector3(0f, 0f, 2f)), first.transform.TransformPoint(new Vector3(0f, -0.1f, 2.6f)), 40f);
+                    }
+                    Time.timeScale = 2.5f;
+                    yield return new WaitForSeconds(40f);
+                    Time.timeScale = 1f;
+                    Line("  " + List(f) + $"; battery {first.GetPowerSupply().GetChargeKJ():0}, engine {first.GetComponentsInChildren<Component>(true).OfType<IEngine>().Select(e => e.GetRPM()).DefaultIfEmpty(0f).Max():0} rpm");
+                }
+                // (it may be shot down itself: a Guardian has missiles too)
+                Aircraft Shooter() => NetworkSceneSingleton<Spawner>.i.SpawnAircraft(null!, shooter.unitPrefab, new Loadout(), 0.6f, default, (a.transform.position + a.transform.forward * 24000f + Vector3.up * 2000f).ToGlobalPosition(), a.transform.rotation, a.transform.forward * 180f, null!, enemy, "Self-test shooter", 0.1f, 0.1f);
+                var owner = Shooter();
+                int hits = 0, sent = 0, shown = 0;
+                Missile Send(int k, float bearing, float up)
+                {
+                    var kind = kinds[k % kinds.Length];
+                    var way = Quaternion.Euler(0f, bearing, 0f) * Vector3.ProjectOnPlane(a.transform.forward, Vector3.up).normalized;
+                    var at = a.transform.position + way * (kind.jsonKey == "AAM3" ? 6000f : 9000f) + Vector3.up * up;
+                    var to = (a.transform.position + a.rb.linearVelocity * 8f - at).normalized;
+                    sent++;
+                    if (owner == null || owner.disabled) owner = Shooter();
+                    return NetworkSceneSingleton<Spawner>.i.SpawnMissile(kind, at, Quaternion.LookRotation(to, Vector3.up), to * 350f, a, owner);
+                }
+                // one after the other from all round, above and below; then four at once
+                var rounds = guarded ? new[] { 1, 1, 1, 1, 1, 1, 1, 1, 4 } : new[] { 1, 1 };
+                var bearings = new[] { 0f, 75f, -120f, 180f, 40f, -60f, 100f, -20f, 15f, 90f, -90f, 170f };
+                int n = 0;
+                foreach (int count in rounds)
+                {
+                    enemy.RpcUpdateTrackingInfo(a.persistentID);
+                    var flying = Enumerable.Range(0, count).Select(_ => { var m = Send(n, bearings[n % bearings.Length], n % 3 == 0 ? 2500f : n % 3 == 1 ? -700f : 500f); n++; return (m, name: m.definition.unitName, bearing: bearings[(n - 1) % bearings.Length], end: new string[1], burnt: new float[] { -1f }, left: new float[] { 100f }, off: new float[1]); }).ToList();
+                    float t0 = Time.time, last = Time.time;
+                    while (Time.time - t0 < 40f && a != null && !a.disabled && flying.Any(x => x.end[0] == null))
+                    {
+                        if (Time.time - last > 1f) { last = Time.time; enemy.RpcUpdateTrackingInfo(a.persistentID); }
+                        foreach (var x in flying)
+                        {
+                            if (x.end[0] != null) continue;
+                            if (x.m == null || x.m.disabled) { x.end[0] = $"gone after {Time.time - t0:0.0} s, {x.off[0]:0} m from the Mercator, with {x.left[0]:0} of 100 left"; continue; }
+                            x.off[0] = Vector3.Distance(x.m.transform.position, a.transform.position);
+                            x.left[0] = (float)health.GetValue(x.m);
+                            // through to the Mercator: that counts as a hit, and it is taken away, so that the next one finds the Mercator whole
+                            if (x.off[0] < 90f) { hits++; x.end[0] = $"HIT after {Time.time - t0:0.0} s, with {x.left[0]:0} of 100 left"; Away(x.m); continue; }
+                            if (!guarded) continue;
+                            var by = f!.Out.SelectMany(d => d.Lasers).FirstOrDefault(b => b.Firing && b.Laser.GetTarget() == x.m);
+                            if (by == null) continue;
+                            if (x.burnt[0] < 0f) x.burnt[0] = Time.time - t0;
+                            if (shown >= 3 || Time.time - t0 - x.burnt[0] < 0.25f) continue;
+                            shown++;
+                            Time.timeScale = 0f;
+                            var c = by.Craft.transform;
+                            var side = Vector3.Cross(Vector3.up, x.m.transform.position - c.position).normalized;
+                            yield return Snap($"laser {shown}", c.TransformPoint(new Vector3(0f, 0f, 2.5f)) + side * 9f + Vector3.up * (by.Top ? 3f : -2f) - (x.m.transform.position - c.position).normalized * 5f, c.TransformPoint(new Vector3(0f, 0f, 2.8f)) + (x.m.transform.position - c.position).normalized * 3f, 55f);
+                            if (shown == 1) yield return Snap("laser from the Mercator", a.transform.TransformPoint(new Vector3(0f, 9f, 24f)), c.position, 45f);
+                            Time.timeScale = 1f;
+                        }
+                        yield return new WaitForFixedUpdate();
+                    }
+                    foreach (var x in flying) Line($"  {(guarded ? "guarded" : "alone")}{(count > 1 ? $", {count} at once" : "")}: {x.name} from {x.bearing:0} degrees: {x.end[0] ?? "ran out"}{(guarded ? $"; burning from {x.burnt[0]:0.0} s" : "")}");
+                    if (guarded) Line($"      batteries: {string.Join(", ", f!.Out.Select(d => $"{d.Craft.GetPowerSupply().GetChargeKJ():0}"))}");
+                    yield return new WaitForSeconds(3f);
+                }
+                Line($"Shield, {(guarded ? "two Guardians" : "no Guardian")}: {sent} missiles, {hits} hit; {(guarded ? $"{f!.Shield.Stopped} shot down; " : "")}Mercator {(a == null || a.disabled ? "LOST" : "flying")}");
+                if (guarded && hits > 1) Fail($"{hits} of {sent} missiles got past two Guardians");
+                if (guarded && drones.Any(d => d == null || d.disabled)) Fail("a Guardian was lost");
+                if (guarded && a != null && a.partLookup.Any(q => q != null && q.hitPoints < 99f)) Fail("the Mercator was burnt: " + string.Join(", ", a.partLookup.Where(q => q != null && q.hitPoints < 99f).Select(q => $"{q.name} {q.hitPoints:0}")));
+                if (guarded)
+                {
+                    // home again: the turrets in before the clamp takes them
+                    Deck.TestReload = 600f;
+                    Line("  " + f!.Give(Order.Home));
+                    Time.timeScale = 2.5f;
+                    bool seen = false, inside = true;
+                    var deck = a!.GetComponent<Deck>();
+                    for (float t0 = Time.time; Time.time - t0 < 150f && f.Out.Count > 0;)
+                    {
+                        foreach (var d in f.Out) if (d.Craft.GetComponentInChildren<GrabPoint>(true) is GrabPoint g && g.Up > 0.95f) { seen = true; inside &= d.Lasers.All(b => b.Out <= 0f); }
+                        yield return new WaitForFixedUpdate();
+                    }
+                    Time.timeScale = 1f;
+                    Deck.TestReload = 0f;
+                    Line($"  {deck.Recovered} of {drones.Count} back aboard; lasers {(seen ? inside ? "in before the clamp" : "still OUT under the clamp" : "not seen there")}");
+                    if (deck.Recovered != drones.Count) Fail("a Guardian didn't come home");
+                    if (!inside) Fail("a laser was out when the clamp took the drone");
+                }
+                if (owner != null) { foreach (var part in owner.partLookup) if (part != null) Destroy(part.gameObject); Destroy(owner.gameObject); }
+                Release();
+            }
+        }
+
+        // ---------- radar sites ----------
+
+        private IEnumerator RadarTest(AircraftDefinition def, FactionHQ hq, Airbase? home, HardpointSet[] sets)
+        {
+            var enemy = FactionRegistry.HQLookup.Values.FirstOrDefault(h => h != null && h != hq);
+            var kind = Encyclopedia.i.vehicles.Where(v => v != null && v.unitPrefab != null && v.unitPrefab.GetComponent<GroundVehicle>() != null && v.unitPrefab.GetComponentInChildren<Radar>(true) != null).OrderByDescending(v => v.jsonKey.Contains("Radar")).ThenBy(v => v.armorTier).FirstOrDefault();
+            if (enemy == null || kind == null) { Fail("no radar site to send them at"); yield break; }
+            Aircraft a = null!; Flight f = null!; List<Aircraft> drones = null!;
+            var hunter = StealthPods.Mounts.First(m => m.jsonKey.StartsWith(Hammerheads.Hunter));
+            yield return Airborne(def, hq, home, new Loadout(sets.Select(x => new Loadout.Mount(StealthPods.Is(x) ? hunter : null!)).ToList()), 1500f, (x, y, z) => (a, f, drones) = (x, y, z));
+            if (f == null) yield break;
+            Vector3 ahead = Vector3.ProjectOnPlane(a.transform.forward, Vector3.up).normalized, right = Vector3.Cross(Vector3.up, ahead);
+            var units = new List<GroundVehicle>();
+            for (int ring = 0; ring < 120 && units.Count < 4; ring++)
+            {
+                float angle = ring * 2.4f, away = 700f * Mathf.Sqrt(ring);
+                var top = a.transform.position + ahead * (20000f + Mathf.Cos(angle) * away) + right * (Mathf.Sin(angle) * away) + Vector3.up * 3000f;
+                if (!Physics.Raycast(top, Vector3.down, out var hit, 9000f, (int)PhysicsLayers.StaticsMask | (int)PhysicsLayers.WaterMask) || hit.normal.y < 0.95f || hit.point.y < Datum.LocalSeaY + 2f || units.Any(u => Vector3.Distance(u.transform.position, hit.point) < 900f)) continue;
+                var one = NetworkSceneSingleton<Spawner>.i.SpawnVehicle(kind.unitPrefab, (hit.point + Vector3.up * kind.spawnOffset.y).ToGlobalPosition(), Quaternion.LookRotation(-ahead, Vector3.up), Vector3.zero, enemy, $"Self-test radar {units.Count}", 1f, true, null);
+                if (one != null) units.Add(one);
+            }
+            Line($"Radar Hunters: {units.Count} {kind.unitName} ({kind.jsonKey}) 20 km ahead; {List(f)}");
+            if (units.Count < 2) { Fail("no ground for the radars"); yield break; }
+            Time.timeScale = 2.5f;
+            float t0 = Time.time, seen = 0f, next = 0f; int shots = 0; bool shown = false;
+            var arms = f.Out.ToDictionary(d => d, d => d.Arms);
+            var flying = new HashSet<Missile>();
+            while (Time.time - t0 < 200f && units.Any(u => u != null && !u.disabled) && f.Out.Count > 0)
+            {
+                if (Time.time > seen) { seen = Time.time + 1.5f; foreach (var u in units) if (u != null && !u.disabled) hq.RpcUpdateTrackingInfo(u.persistentID); }
+                foreach (var u in UnitRegistry.allUnits) if (u is Missile m && m.definition.jsonKey == Missiles.Arad && flying.Add(m)) { shots++; if (shots <= 6) Line($"  {Time.time - t0:0} s: ARAD-58 away, {units.Where(x => x != null && !x.disabled).Select(x => Vector3.Distance(x.transform.position, m.transform.position) / 1000f).DefaultIfEmpty(0f).Min():0.0} km from the nearest radar"); }
+                if (!shown && flying.FirstOrDefault(m => m != null && !m.disabled && m.timeSinceSpawn > 0.6f) is Missile first)
+                {
+                    shown = true;
+                    Time.timeScale = 0.02f;
+                    yield return Snap("arad", first.transform.position + first.transform.right * 12f + first.transform.up * 3f, first.transform.position, 40f);
+                    Time.timeScale = 2.5f;
+                }
+                if (Time.time - t0 > next) { next += 25f; Line($"  {Time.time - t0:0} s: {units.Count(u => u == null || u.disabled)} radars gone; {List(f)}"); }
+                yield return new WaitForFixedUpdate();
+            }
+            Time.timeScale = 1f;
+            int gone = units.Count(u => u == null || u.disabled);
+            Line($"Radar Hunters: {shots} ARAD-58 fired, {gone} of {units.Count} radars destroyed in {Time.time - t0:0} s; {f.Out.Count} of {drones.Count} drones still out");
+            if (shots == 0) Fail("no Radar Hunter fired at a radar");
+            if (gone < units.Count / 2) Fail("the Radar Hunters didn't get the radars");
+            foreach (var u in units) if (u != null) Destroy(u.gameObject);
+            Release();
+        }
+
+        // ---------- into the ground, or not ----------
+
+        /// <summary>
+        /// Eighteen armed drones from three Mercators among the hills, with targets there that are far enough apart to keep them on their way, low
+        /// as the game's pilot flies then. Every other one has the guard; how low they come, and how many are lost, with it and without.
+        /// </summary>
+        private IEnumerator GroundTest(AircraftDefinition def, FactionHQ hq, Airbase? home, HardpointSet[] sets)
+        {
+            var enemy = FactionRegistry.HQLookup.Values.FirstOrDefault(h => h != null && h != hq);
+            if (enemy == null) { Fail("no enemy"); yield break; }
+            var kind = Encyclopedia.i.vehicles.Where(v => v != null && v.unitPrefab != null && v.unitPrefab.GetComponent<GroundVehicle>() != null && v.roleIdentity.antiAir < 0.1f).OrderBy(v => v.armorTier).First();
+            Release();
+            GroundGuard.Saves = 0;
+            var mothers = new List<Aircraft>();
+            var classes = new[] { Hammerheads.A2G, Hammerheads.Gunfighter, Hammerheads.Strike, Hammerheads.Hunter };
+            for (int k = 0; k < 3; k++)
+            {
+                int n = 0;
+                var loadout = Loadout(sets, full: true);
+                for (int i = 0; i < sets.Length; i++)
+                {
+                    if (!StealthPods.Is(sets[i])) continue;
+                    string which = classes[(n++ + k) % classes.Length];
+                    loadout.mounts[i] = new Loadout.Mount(StealthPods.Mounts.First(m => m.jsonKey.StartsWith(which)));
+                }
+                yield return Spawn(def, k == 2 ? _player : null, hq, home, loadout, x => { if (x != null) mothers.Add(x); }, new Vector3((k - 1) * 2500f, 1200f, (k - 1) * 1500f));
+            }
+            foreach (var m in mothers) { Hold(m); if (m.simplePhysics) m.SetComplexPhysics(); TestPilot.Take(m).Bank = 20f; }
+            var a = mothers.Last();
+            // the steepest places between 8 and 22 km away, not all in one
+            var places = new List<(Vector3 at, float relief)>();
+            for (int k = 0; k < 260; k++)
+            {
+                var c = a.transform.position + Quaternion.Euler(0f, k * 137.5f, 0f) * Vector3.forward * (8000f + 54f * k);
+                float lo = 1e9f, hi = -1e9f; bool land = true;
+                for (int j = 0; j < 9 && land; j++) { var q = c + new Vector3((j % 3 - 1) * 700f, 4000f, (j / 3 - 1) * 700f); land = Physics.Raycast(q, Vector3.down, out var h, 12000f, (int)PhysicsLayers.StaticsMask | (int)PhysicsLayers.WaterMask) && h.point.y > Datum.LocalSeaY + 3f; if (land) (lo, hi) = (Mathf.Min(lo, h.point.y), Mathf.Max(hi, h.point.y)); }
+                if (land) places.Add((c, hi - lo));
+            }
+            var steep = new List<(Vector3 at, float relief)>();
+            foreach (var q in places.OrderByDescending(q => q.relief)) if (steep.Count < 9 && steep.All(o => Vector3.Distance(o.at, q.at) > 3500f)) steep.Add(q);
+            if (steep.Count < 4) { Fail("no hills here"); yield break; }
+            var middle = steep.Select(q => q.at.ToGlobalPosition()).ToList();
+            var units = new List<GroundVehicle>();
+            int built = 0;
+            void Build(int n)
+            {
+                for (int tries = 0; tries < 60 && n > 0; tries++)
+                {
+                    var c = middle[built++ % middle.Count].ToLocalPosition() + new Vector3(UnityEngine.Random.Range(-900f, 900f), 4000f, UnityEngine.Random.Range(-900f, 900f));
+                    if (!Physics.Raycast(c, Vector3.down, out var hit, 12000f, (int)PhysicsLayers.StaticsMask | (int)PhysicsLayers.WaterMask) || hit.normal.y < 0.84f || hit.point.y < Datum.LocalSeaY + 2f) continue;
+                    var one = NetworkSceneSingleton<Spawner>.i.SpawnVehicle(kind.unitPrefab, (hit.point + Vector3.up * kind.spawnOffset.y).ToGlobalPosition(), Quaternion.LookRotation(Vector3.ProjectOnPlane(Vector3.forward, hit.normal), hit.normal), Vector3.zero, enemy, $"Self-test hill target {built}", 1f, true, null);
+                    if (one != null) { units.Add(one); n--; }
+                }
+            }
+            Build(14);
+            Line($"Ground: {units.Count} targets at {steep.Count} places among hills, {steep.Min(q => q.relief):0} to {steep.Max(q => q.relief):0} m from top to bottom, {steep.Min(q => Vector3.Distance(q.at, a.transform.position)) / 1000f:0} to {steep.Max(q => Vector3.Distance(q.at, a.transform.position)) / 1000f:0} km away");
+            var drones = new List<Aircraft>();
+            foreach (var m in mothers) yield return Out(m, drones);
+            GroundGuard.Without.Clear();
+            for (int i = 0; i < drones.Count; i += 2) GroundGuard.Without.Add(drones[i]);
+            Time.timeScale = 2.5f;
+            float t0 = Time.time, seen = 0f; int gone = 0;
+            var low = drones.ToDictionary(d => d, d => (least: 9999f, under: 0f, low: 0f, flown: 0f));
+            var end = new Dictionary<Aircraft, string>();
+            while (Time.time - t0 < 110f)
+            {
+                if (Time.time > seen)
+                {
+                    seen = Time.time + 1.5f;
+                    int had = units.Count;
+                    units.RemoveAll(u => u == null || u.disabled);
+                    gone += had - units.Count;
+                    if (units.Count < 10) Build(14 - units.Count);
+                    foreach (var u in units) hq.RpcUpdateTrackingInfo(u.persistentID);
+                    // never out of weapons: they go on and on
+                    foreach (var d in drones) if (d != null && !d.disabled && d.weaponStations.All(s => s.Ammo == 0)) foreach (var s in d.weaponStations) s.Rearm(s.FullAmmo);
+                }
+                foreach (var d in drones)
+                {
+                    if (ReferenceEquals(d, null) || end.ContainsKey(d)) continue;
+                    if (d == null || d.disabled || d.partLookup.Any(p => p == null || p.IsDetached()))
+                    {
+                        if (d != null && Deck.Gone.Contains(d)) { end[d] = ""; continue; }
+                        end[d!] = $"{(d == null ? "gone" : "broke")} after {Time.time - t0:0} s, {low[d!].low:0} m over the ground";
+                        continue;
+                    }
+                    var w = low[d];
+                    w.low = d.radarAlt;
+                    if (Time.time - t0 > 10f && !(d.pilots[0].currentState is RecoveryPilot)) { w.flown += Time.fixedDeltaTime; w.least = Mathf.Min(w.least, d.radarAlt); if (d.radarAlt < 15f) w.under += Time.fixedDeltaTime; }
+                    low[d] = w;
+                }
+                yield return new WaitForFixedUpdate();
+            }
+            Time.timeScale = 1f;
+            int[] lost = new int[2];
+            foreach (bool guard in new[] { false, true })
+            {
+                var these = drones.Where(d => GroundGuard.Without.Contains(d) != guard).ToList();
+                var bad = these.Where(d => end.TryGetValue(d, out var e) && e != "").ToList();
+                lost[guard ? 1 : 0] = bad.Count;
+                Line($"Ground, {(guard ? "with" : "without")} the guard: {bad.Count} of {these.Count} drones lost{(bad.Count > 0 ? " (" + string.Join("; ", bad.Select(d => end[d])) + ")" : "")}; lowest over the ground {string.Join(", ", these.Select(d => low[d].least).OrderBy(x => x).Select(x => $"{x:0}"))} m; {these.Sum(d => low[d].under):0} s of {these.Sum(d => low[d].flown):0} s below 15 m");
+            }
+            Line($"Ground: {gone} targets destroyed; the guard stepped in {GroundGuard.Saves} times");
+            if (lost[1] > 0) Fail($"{lost[1]} drones were lost to the ground with the guard on");
+            foreach (var u in units) if (u != null) Destroy(u.gameObject);
+            GroundGuard.Without.Clear();
+            Release();
+            yield return DiveTest(def, hq, home, sets);
+        }
+
+        /// <summary>A pilot that wants into the ground: always at the point 1.6 km ahead on it, and never mind the hills.</summary>
+        private sealed class DivePilot : PilotBaseState
+        {
+            public override void EnterState(Pilot pilot) { this.pilot = pilot; Initialize(pilot); stateDisplayName = "Diving"; aircraft.SetFlightAssist(enabled: true); }
+            public override void LeaveState() { }
+            public override void UpdateState(Pilot pilot) { }
+            public override void FixedUpdateState(Pilot pilot)
+            {
+                var t = aircraft.transform;
+                var ahead = Vector3.ProjectOnPlane(aircraft.rb.linearVelocity, Vector3.up).normalized;
+                var at = Physics.Raycast(t.position + ahead * 1600f + Vector3.up * 3000f, Vector3.down, out var hit, 12000f, (int)PhysicsLayers.StaticsMask | (int)PhysicsLayers.WaterMask) ? hit.point : t.position + ahead * 1600f - Vector3.up * 1600f;
+                controlInputs.throttle = 0.6f;
+                controlInputs.customAxis1 = 1f;
+                aircraft.autopilot.AutoAim((at - Vector3.up * 60f).ToGlobalPosition(), aimVelocity: true, ignoreCollisions: true, runwayAlign: false, 1f, 180f, followTerrain: false, 0f, Vector3.zero);
+            }
+        }
+
+        /// <summary>Six drones that dive at the ground on purpose, again and again: three without the guard, three with it.</summary>
+        private IEnumerator DiveTest(AircraftDefinition def, FactionHQ hq, Airbase? home, HardpointSet[] sets)
+        {
+            Aircraft a = null!; Flight f = null!; List<Aircraft> drones = null!;
+            yield return Airborne(def, hq, home, Loadout(sets, full: true), 900f, (x, y, z) => (a, f, drones) = (x, y, z));
+            if (f == null) yield break;
+            GroundGuard.Saves = 0;
+            yield return new WaitForSeconds(3f);
+            f.Out.Clear();                                                      // nobody gives them another pilot meanwhile
+            for (int i = 0; i < drones.Count; i++) { if (i % 2 == 0) GroundGuard.Without.Add(drones[i]); drones[i].pilots[0].SwitchState(new DivePilot()); }
+            Line($"Dive: {drones.Count} drones at {string.Join(", ", drones.Select(d => $"{d.radarAlt:0}"))} m over the ground");
+            var least = drones.ToDictionary(d => d, _ => 9999f);
+            var end = new Dictionary<Aircraft, string>();
+            for (float t0 = Time.time; Time.time - t0 < 45f;)
+            {
+                foreach (var d in drones)
+                {
+                    if (end.ContainsKey(d)) continue;
+                    if (d == null || d.disabled || d.partLookup.Any(p => p == null || p.IsDetached())) end[d!] = $"into the ground after {Time.time - t0:0} s";
+                    else least[d] = Mathf.Min(least[d], d.radarAlt);
+                }
+                yield return new WaitForFixedUpdate();
+            }
+            foreach (var d in drones) Line($"  {(GroundGuard.Without.Contains(d) ? "without the guard" : "with it")}: {(end.TryGetValue(d, out var e) ? e : $"flying, {least[d]:0} m at the lowest")}");
+            Line($"Dive: the guard stepped in {GroundGuard.Saves} times");
+            if (drones.Where(d => !GroundGuard.Without.Contains(d)).Any(end.ContainsKey)) Fail("the guard didn't keep a drone out of the ground");
+            if (drones.Where(GroundGuard.Without.Contains).All(d => !end.ContainsKey(d))) Fail("the drones without the guard didn't fly into the ground: this shows nothing");
+            GroundGuard.Without.Clear();
+            Release();
+        }
+
+        // ---------- rearming at a base, as a pilot does it ----------
+
+        /// <summary>
+        /// The player's Mercator standing at a base with everything used up (pods gone, bays empty, no reloads), and a munitions truck beside it.
+        /// The game looks every five seconds whether an aircraft that asked may be rearmed. All of it must be back then; and once more with money
+        /// for a part of it only.
+        /// </summary>
+        private IEnumerator RearmTest(AircraftDefinition def, FactionHQ hq, List<Airbase> bases, HardpointSet[] sets)
+        {
+            Release();
+            Airbase? at = null;
+            var seen = new HashSet<Aircraft>(FindObjectsByType<Aircraft>(FindObjectsSortMode.None));
+            for (float end = Time.unscaledTime + 30f; at == null && Time.unscaledTime < end;)
+            {
+                foreach (var b in bases) if (b.GetAvailableAircraft().Contains(def) && b.TrySpawnAircraft(_player!, def, new LiveryKey(0), Loadout(sets, full: true), null!, 0.5f).Allowed) { at = b; break; }
+                if (at == null) yield return new WaitForSecondsRealtime(1f);
+            }
+            if (at == null) { Line("Rearming: no friendly base here has room for a Mercator; not checked."); yield break; }
+            Aircraft? a = null;
+            for (float end = Time.unscaledTime + 40f; a == null && Time.unscaledTime < end;) { a = FindObjectsByType<Aircraft>(FindObjectsSortMode.None).FirstOrDefault(x => !seen.Contains(x) && x.definition == def); yield return null; }
+            if (a == null) { Fail("the Mercator never came out"); yield break; }
+            yield return new WaitForSeconds(6f);
+            var deck = a.GetComponent<Deck>();
+            if (deck == null || deck.Bays.Count != InAll) { Fail("no deck on the Mercator at the base"); yield break; }
+            float mass = Dry(a);
+            Line($"Rearming at {at.SavedAirbase.DisplayName}: {a.speed:0.0} m/s, {a.radarAlt:0.0} m over the ground, player's: {a.Player == _player}; reloads {Stock(deck)}; {Ammo(a)}; {mass:0} kg");
+            // a munitions truck beside it, if there is nothing nearer
+            var rearmers = FindObjectsByType<Rearmer>(FindObjectsSortMode.None).Where(r => r.attachedUnit != null && r.attachedUnit.NetworkHQ == hq && FastMath.InRange(a.GlobalPosition(), r.GetPosition(), r.Range)).ToList();
+            Unit? truck = null;
+            if (rearmers.Count == 0)
+            {
+                var kind = Encyclopedia.i.vehicles.FirstOrDefault(v => v != null && v.unitPrefab != null && v.unitPrefab.GetComponentInChildren<Rearmer>(true) != null);
+                if (kind == null) { Fail("no munitions truck in the game"); yield break; }
+                var spot = a.transform.position + a.transform.right * 45f + Vector3.up * 30f;
+                if (Physics.Raycast(spot, Vector3.down, out var hit, 200f, PhysicsLayers.StaticsMask)) spot = hit.point;
+                truck = NetworkSceneSingleton<Spawner>.i.SpawnVehicle(kind.unitPrefab, (spot + Vector3.up * kind.spawnOffset.y).ToGlobalPosition(), a.transform.rotation, Vector3.zero, hq, "Self-test munitions truck", 1f, true, null);
+                yield return new WaitForSeconds(2f);
+                var r = truck.GetComponentInChildren<Rearmer>();
+                Line($"  a {kind.unitName} beside it: reaches {r.Range:0} m, {Vector3.Distance(truck.transform.position, a.transform.position):0} m away, carries {r.Capacity:0} kg");
+            }
+            else Line("  in reach: " + string.Join(", ", rearmers.Select(r => $"{r.name} {r.Capacity:0} kg")));
+            for (int round = 0; round < 2; round++)
+            {
+                foreach (var b in deck.Bays) { b.Unit.ForceRemoval(); b.Supplies = 0; b.Pod?.LetGo(); }
+                foreach (var station in a.weaponStations.Where(s => s.Weapons.Any(w => w is MountedUnit))) station.AccountAmmo();
+                yield return new WaitForSeconds(1f);
+                var info = a.weaponStations.First(s => s.Weapons.Any(w => w is MountedUnit)).WeaponInfo;
+                float had = _player!.Allocation, money = round == 0 ? 1000f : info.costPerRound * 2.5f;
+                _player.AddAllocation(money - had);
+                Line($"  used up: aboard {deck.Aboard}, reloads {deck.Supplies}, pods {(deck.Bays.Where(b => b.Pod != null).All(b => b.Pod!.Gone) ? "gone" : "STILL THERE")}; {_player.Allocation:0.0} to spend, {info.costPerRound:0.0} each");
+                a.RequestRearm();
+                float t0 = Time.time;
+                int want = round == 0 ? InAll : 2;
+                while (Time.time - t0 < 25f && deck.Bays.Count(b => b.Loaded) < want) yield return null;
+                yield return new WaitForSeconds(1f);
+                int full = deck.Bays.Count(b => b.Loaded && !b.Loading && b.Usable);
+                var pods = deck.Bays.Where(b => b.Pod != null).ToList();
+                Line($"  after {Time.time - t0:0} s: {full} of {InAll} loaded, reloads {Stock(deck)}, pods {pods.Count(b => !b.Pod!.Gone && b.Pod.Pod.gameObject.activeSelf)} of {pods.Count}, doors {(deck.Bays.All(b => b.Hardpoint.bayDoors.All(d => d == null || !d.IsOpen())) ? "shut" : "OPEN")}; {Ammo(a)}; {Dry(a):0} kg; spent {money - _player.Allocation:0.0}");
+                if (round == 0 && (full != InAll || deck.Supplies != Reloads || pods.Any(b => b.Pod!.Gone))) Fail("rearming at a base didn't bring everything back");
+                if (round == 0 && Mathf.Abs(Dry(a) - mass) > 60f) Fail($"the Mercator's weight is off by {Dry(a) - mass:0} kg after rearming");
+                // (the game fills all of a weapon that isn't a missile once some of it is paid for)
+                if (round == 1 && (full < 2 || full == InAll)) Fail($"{full} loaded with money for two");
+                if (round == 1 && deck.Bays.Any(b => b.Loaded != (b.Usable && b.Supplies == b.Full))) Fail("a place has supplies but no drone, or the other way round");
+            }
+            yield return Snap("rearmed at a base", a.transform.TransformPoint(new Vector3(48f, 4f, 40f)), a.transform.TransformPoint(new Vector3(8f, 0f, -8f)), 55f);
+            if (truck != null) Destroy(truck.gameObject);
+            Hold(a);
+            Release();
+            yield return new WaitForSeconds(1f);
+        }
+
+        // ---------- pictures for the read-me (only when asked for: "escortpictures") ----------
+
+        private IEnumerator EscortPictures(AircraftDefinition def, FactionHQ hq, Airbase? home, HardpointSet[] sets)
+        {
+            var enemy = FactionRegistry.HQLookup.Values.FirstOrDefault(h => h != null && h != hq);
+            var options = new List<(LiveryKey key, string label)>();
+            LoadoutSelector.GetLiveryOptions(options, def, hq.faction.factionName, true);
+            var mac = options.FirstOrDefault(x => x.key.Type == LiveryKey.KeyType.Workshop);
+            WeaponMount Pod(string key) => StealthPods.Mounts.First(m => m.jsonKey.StartsWith(key));
+            var loadout = Loadout(sets, full: true);
+            for (int i = 0; i < sets.Length; i++) if (StealthPods.Is(sets[i])) loadout.mounts[i] = new Loadout.Mount(Pod(sets[i].name.StartsWith("Left") ? Hammerheads.Guardian : Hammerheads.Hunter));
+            Aircraft? a = null;
+            Release();
+            Hour(17.0f);
+            yield return Spawn(def, _player, hq, home, loadout, x => a = x, new Vector3(0f, 1500f, 0f));
+            if (a == null || enemy == null) { Fail("no Mercator for the pictures"); yield break; }
+            Hold(a);
+            TestPilot.Take(a).Speed = 170f;
+            SceneSingleton<CameraStateManager>.i.SetFollowingUnit(a);
+            SceneSingleton<CameraStateManager>.i.SwitchState(SceneSingleton<CameraStateManager>.i.orbitState);
+            if (mac.label != null) a.SetLiveryKey(mac.key);
+            yield return Level(3f);
+            var drones = new List<Aircraft>();
+            yield return Out(a, drones);
+            yield return new WaitForSeconds(3f);
+            var f = Flight.Of(a)!;
+            Line(f.Give(Order.Escort));
+            Time.timeScale = 2.5f;
+            yield return new WaitForSeconds(100f);
+            Time.timeScale = 1f;
+            yield return new WaitForSeconds(1f);
+            Vector3 W(float x, float y, float z) => a!.transform.TransformPoint(new Vector3(x, y, z));
+            float o = RenderSettings.sun != null && Vector3.Dot(-RenderSettings.sun.transform.forward, a.transform.right) < 0f ? -1f : 1f;
+            yield return Shot("40_escort_ahead", W(o * 60f, 10f, 420f), W(o * 5f, 4f, 0f), 46f);
+            yield return Shot("41_escort_behind", W(o * 120f, 45f, -330f), W(0f, 0f, 60f), 50f);
+            foreach (var d in f.Out.OrderByDescending(d => Mathf.Abs(a.transform.InverseTransformPoint(d.Craft.transform.position).x)).Take(2))
+            {
+                var c = d.Craft.transform;
+                float side = Mathf.Sign(a.transform.InverseTransformPoint(c.position).x);
+                yield return Shot($"41_escort_beside_{d.Number}", c.TransformPoint(new Vector3(side * 13f, 4.5f, -19f)), Vector3.Lerp(c.position, a.transform.position, 0.18f) + a.transform.forward * 12f, 44f);
+                yield return Shot($"41_escort_across_{d.Number}", c.TransformPoint(new Vector3(side * 16f, 3f, 15f)), Vector3.Lerp(c.position, a.transform.position, 0.16f) - a.transform.forward * 8f, 44f);
+            }
+            foreach (var d in f.Out.Where(d => Hammerheads.Guardian == d.Kind).Take(2))
+            {
+                var c = d.Craft.transform;
+                float side = Mathf.Sign(a.transform.InverseTransformPoint(c.position).x);
+                Vector3 C(float x, float y, float z) => c.TransformPoint(new Vector3(side * x, y, z));
+                yield return Shot($"42_guardian_{d.Number}", C(7f, -1.6f, 10f), C(-1f, 0.2f, 0f), 40f);
+                yield return Shot($"43_guardian_above_{d.Number}", C(9f, 3.4f, 7f), C(-2f, 0f, 0f), 42f);
+                yield return Shot($"44_guardian_and_mothership_{d.Number}", C(17f, 1.8f, -4f), a.transform.position, 40f);
+                yield return Shot($"45_guardian_near_{d.Number}", C(2.6f, -1.9f, 6.2f), C(0f, -0.3f, 2.2f), 46f);
+            }
+            // the lasers, at dusk
+            Hour(18.6f);
+            yield return new WaitForSeconds(3f);
+            Encyclopedia.Lookup.TryGetValue("trainer", out var from);
+            Aircraft Shooter() => NetworkSceneSingleton<Spawner>.i.SpawnAircraft(null!, ((AircraftDefinition)from).unitPrefab, new Loadout(), 0.6f, default, (a.transform.position + a.transform.forward * 26000f + Vector3.up * 2000f).ToGlobalPosition(), a.transform.rotation, a.transform.forward * 180f, null!, enemy, "Self-test shooter", 0.1f, 0.1f);
+            var owner = Shooter();
+            var kind = (MissileDefinition)Encyclopedia.Lookup["AAM3"];
+            foreach (float bearing in new[] { 25f, -40f, 65f, -75f })
+            {
+                var way = Quaternion.Euler(0f, bearing, 0f) * Vector3.ProjectOnPlane(a.transform.forward, Vector3.up).normalized;
+                // near enough to see it go: the lasers are let at it late
+                foreach (var d in f.Out) foreach (var l in d.Lasers) l.Hold = true;
+                var at = a.transform.position + way * 4200f + Vector3.up * 500f;
+                var to = (a.transform.position + a.rb.linearVelocity * 4f - at).normalized;
+                enemy.RpcUpdateTrackingInfo(a.persistentID);
+                if (owner == null || owner.disabled) owner = Shooter();
+                var m = NetworkSceneSingleton<Spawner>.i.SpawnMissile(kind, at, Quaternion.LookRotation(to, Vector3.up), to * 350f, a, owner);
+                bool let = false, one = false, two = false;
+                for (float t0 = Time.time; Time.time - t0 < 9f && m != null && !m.disabled;)
+                {
+                    float off = Vector3.Distance(m.transform.position, a.transform.position);
+                    if (!let && off < 2000f) { let = true; foreach (var d in f.Out) foreach (var l in d.Lasers) l.Hold = false; }
+                    if (off < 100f) { m.Networkdisabled = true; Destroy(m.gameObject); break; }
+                    var by = f.Out.SelectMany(d => d.Lasers).FirstOrDefault(b => b.Firing);
+                    if (by != null && !one)
+                    {
+                        one = true;
+                        yield return new WaitForSeconds(0.12f);
+                        var c = by.Craft.transform; var aim = (m.transform.position - c.position).normalized; var side = Vector3.Cross(Vector3.up, aim).normalized;
+                        yield return Shot($"46_laser_{bearing:0}", c.position - aim * 13f + side * 6f + Vector3.up * 3f, c.position + aim * 30f, 50f);
+                        yield return Shot($"47_laser_side_{bearing:0}", c.position + side * 15f - aim * 2f + Vector3.up * (by.Top ? 2.5f : -2.5f), c.position + aim * 6f + Vector3.up * 0.5f, 55f);
+                        yield return Shot($"48_laser_wide_{bearing:0}", W(-Mathf.Sign(a.transform.InverseTransformPoint(c.position).x) * 45f, 16f, -70f), Vector3.Lerp(c.position, m.transform.position, 0.12f), 62f);
+                    }
+                    else if (one && !two && m.disabled) two = true;
+                    yield return new WaitForFixedUpdate();
+                }
+                yield return new WaitForSeconds(3f);
+            }
+            if (owner != null) { foreach (var part in owner.partLookup) if (part != null) Destroy(part.gameObject); Destroy(owner.gameObject); }
+            // a Radar Hunter's missile
+            Hour(17.0f);
+            yield return new WaitForSeconds(2f);
+            var radar = Encyclopedia.i.vehicles.First(v => v != null && v.jsonKey == "RadarContainer1");
+            Vector3 ahead = Vector3.ProjectOnPlane(a.transform.forward, Vector3.up).normalized;
+            var units = new List<GroundVehicle>();
+            for (int ring = 0; ring < 240 && units.Count < 3; ring++)
+            {
+                var top = a.transform.position + Quaternion.Euler(0f, ring * 137.5f, 0f) * Vector3.forward * (11000f + 40f * ring) + Vector3.up * 3000f;
+                if (!Physics.Raycast(top, Vector3.down, out var hit, 9000f, (int)PhysicsLayers.StaticsMask | (int)PhysicsLayers.WaterMask) || hit.normal.y < 0.95f || hit.point.y < Datum.LocalSeaY + 2f || units.Any(u => Vector3.Distance(u.transform.position, hit.point) < 900f)) continue;
+                var u_ = NetworkSceneSingleton<Spawner>.i.SpawnVehicle(radar.unitPrefab, (hit.point + Vector3.up * radar.spawnOffset.y).ToGlobalPosition(), Quaternion.LookRotation(-ahead, Vector3.up), Vector3.zero, enemy, $"Self-test radar {units.Count}", 1f, true, null);
+                if (u_ != null) units.Add(u_);
+            }
+            foreach (var d in f.Out.Where(d => d.Kind == Hammerheads.Hunter)) f.Do(d, Order.Attack, units.Cast<Unit>().ToList(), a.GlobalPosition());
+            foreach (var u in units) hq.RpcUpdateTrackingInfo(u.persistentID);
+            // the list and the wheel, as the pilot sees them
+            var cams = SceneSingleton<CameraStateManager>.i;
+            cams.SwitchState(cams.cockpitState);
+            foreach (var d in f.Out.Where(d => d.Kind != Hammerheads.Hunter && d.Kind != Hammerheads.Guardian)) f.Do(d, d.Number % 2 == 0 ? Order.Hold : Order.Hunt, new List<Unit>(), a.GlobalPosition());
+            yield return new WaitForSeconds(5f);
+            yield return Screen("list with orders");
+            Wheel.TestHold = true;
+            yield return new WaitForSecondsRealtime(0.5f);
+            foreach (var (name, point) in new[] { ("attack", new Vector2(0f, 1f)), ("escort", new Vector2(0.9f, 0.5f)), ("home", new Vector2(0f, -1f)) })
+            {
+                Wheel.TestPoint = point;
+                yield return new WaitForSecondsRealtime(0.4f);
+                yield return Screen("wheel " + name);
+            }
+            Wheel.TestPoint = Vector2.zero;
+            SceneSingleton<RadialMenuMain>.i.CloseMenu();
+            Wheel.TestHold = false;
+            Wheel.TestPoint = null;
+            yield return new WaitForSecondsRealtime(0.5f);
+            cams.SwitchState(cams.orbitState);
+            Time.timeScale = 2.5f;
+            var had = new HashSet<Unit>(UnitRegistry.allUnits);
+            int shots = 0; float seen = 0f;
+            for (float t0 = Time.time; Time.time - t0 < 90f && shots < 3;)
+            {
+                if (Time.time > seen) { seen = Time.time + 1.5f; foreach (var u in units) if (u != null && !u.disabled) hq.RpcUpdateTrackingInfo(u.persistentID); }
+                if (UnitRegistry.allUnits.FirstOrDefault(u => u is Missile x && x.definition.jsonKey == Missiles.Arad && !had.Contains(x)) is Missile m)
+                {
+                    had.Add(m); shots++;
+                    Time.timeScale = 1f;
+                    yield return new WaitForSeconds(0.55f + shots * 0.2f);
+                    if (m != null && m.owner != null)
+                    {
+                        var c = m.owner.transform; var t = m.transform; var side = Vector3.Cross(Vector3.up, t.forward).normalized;
+                        yield return Shot($"49_arad_{shots}", t.position + t.forward * 9f + side * 6f + Vector3.up * 0.5f, Vector3.Lerp(t.position, c.position, 0.45f), 48f);
+                        yield return Shot($"50_arad_side_{shots}", Vector3.Lerp(t.position, c.position, 0.4f) + side * 17f - Vector3.up * 1.5f, Vector3.Lerp(t.position, c.position, 0.4f), 50f);
+                    }
+                    Time.timeScale = 2.5f;
+                }
+                yield return new WaitForFixedUpdate();
+            }
+            Time.timeScale = 1f;
+            foreach (var u in units) if (u != null) Destroy(u.gameObject);
+            Release();
+        }
+    }
+}

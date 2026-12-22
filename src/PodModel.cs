@@ -31,8 +31,9 @@ namespace MercatorStealthPods
         private static GameObject Build(GameObject mercator, Transform parent, float open, float close)
         {
             var materials = mercator.GetComponentsInChildren<MeshRenderer>(true).SelectMany(r => r.sharedMaterials).Where(m => m != null).Distinct().ToList();
-            var skin = materials.FirstOrDefault(m => m.HasProperty("_Livery")) ?? throw new InvalidOperationException("the Mercator has no painted skin");
-            var inside = materials.FirstOrDefault(m => m.name.StartsWith("aircraft_structure")) ?? throw new InvalidOperationException("the Mercator's bay lining wasn't found");
+            bool seen = !GameManager.IsHeadless;                                // a server without a screen has no paint, and needs none
+            var skin = seen ? materials.FirstOrDefault(m => m.HasProperty("_Livery")) ?? throw new InvalidOperationException("the Mercator has no painted skin") : null;
+            var inside = seen ? materials.FirstOrDefault(m => m.name.StartsWith("aircraft_structure")) ?? throw new InvalidOperationException("the Mercator's bay lining wasn't found") : null;
             var pod = new GameObject("Stealth pod") { layer = PhysicsLayers.CockpitAndExternal };
             pod.transform.SetParent(parent, false);
 
@@ -76,7 +77,7 @@ namespace MercatorStealthPods
                 go.transform.SetParent(pod.transform, false);
                 go.transform.localPosition = at;
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                go.AddComponent<MeshRenderer>().sharedMaterials = new[] { skin, inside };
+                go.AddComponent<MeshRenderer>().sharedMaterials = new[] { skin!, inside! };
                 if (!door) continue;
                 var d = go.AddComponent<BayDoor>();
                 Set(d, "hingeAngle", at.x < 0f ? -90f : 90f);

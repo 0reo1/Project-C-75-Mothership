@@ -21,6 +21,16 @@ namespace MercatorStealthPods
         /// <summary>How far it is from where it should be (m).</summary>
         internal float Off { get; private set; }
         internal string LastRelease = "";
+        /// <summary>Told to do something else: no way in for it any more.</summary>
+        internal bool CalledOff { get; private set; }
+
+        /// <summary>Not home after all. True once it can go: one under the Mercator is led back out first, one the clamp reaches for stays.</summary>
+        internal bool CallOff()
+        {
+            if (Guided && _leg == Hold && _bay != null && _bay.Arm.Now == RecoveryArm.Phase.Closing) return false;
+            CalledOff = true;
+            return !Guided;
+        }
 
         // the way in, from the place where the clamp takes it (metres right, up, ahead); the last two are that place: getting
         // there, and holding still while the clamp shuts
@@ -35,6 +45,7 @@ namespace MercatorStealthPods
         private int _leg;
         private float _pace, _lost, _queued;
         private float _waited, _still, _pause;                                  // at the end of a leg, for the drone to be close enough; how long it has held still; before it moves off
+        private Vector3 _slip;                                                  // how fast it moves off its place
         private Vector3 _over, _spin, _hooks, _follow;                          // error added up; its turning; the arm's velocity and how that changes
         private Vector3 _at, _velocity, _lean;                                  // the sliding point; the drone's velocity; its smoothed sideways pull
         private readonly List<(Collider, Collider)> _ignored = new List<(Collider, Collider)>();
@@ -153,6 +164,7 @@ namespace MercatorStealthPods
             _velocity = aircraft.rb.linearVelocity;
             _bay = bayFor;
             _bay.Arm.CatchPoint(out var hook, out var bay);
+            hook += _deck.Steadier;
             _at = Quaternion.Inverse(Frame(0f, bay)) * (aircraft.rb.position - hook);
             _pace = Mathf.Clamp(Vector3.Dot(_velocity - _deck.Velocity, _deck.Velocity.normalized), 0f, 26f);
             _leg = 0;
@@ -171,6 +183,15 @@ namespace MercatorStealthPods
             GuidedNow.Remove(aircraft!);
             if (!Deck.Gone.Contains(aircraft!)) foreach (var (a, b) in _ignored) if (a != null && b != null) Physics.IgnoreCollision(a, b, false);
             _ignored.Clear();
+        }
+
+        /// <summary>The place it is heading for, and where it is now in that place's arm's frame.</summary>
+        internal bool Under(out Deck.Bay bay, out Vector3 at)
+        {
+            (bay, at) = (_bay!, Vector3.zero);
+            if (!Guided || _bay == null || _bay.Unit == null || aircraft == null) return false;
+            at = _bay.Arm.transform.InverseTransformPoint(aircraft.rb.position - _deck.Steadier);
+            return true;
         }
 
         /// <summary>Away from the others coming in, should they get near each other further out.</summary>
@@ -201,6 +222,7 @@ namespace MercatorStealthPods
             if (!on && bayFor != null && _at.magnitude > 60f) { Release("called off"); return; }
             if (bayFor == null || aircraft.radarAlt < 25f) { Release(bayFor == null ? "no bay" : "too low"); return; }
             bayFor.Arm.CatchPoint(out var hook, out var bay);
+            hook += _deck.Steadier;
             var rb = aircraft.rb;
 
             // the point it follows
@@ -239,7 +261,7 @@ namespace MercatorStealthPods
             var drift = new Vector3(Waver(0.31f, 0f), 0.7f * Waver(0.37f, 20f), 1.3f * Waver(0.19f, 40f)) * loose;
             var target = hook + frame * (_at + drift);
             var part = bayFor.Hardpoint.part;
-            var hooks = Vector3.Lerp(_deck.Velocity, part.rb != null ? part.rb.GetPointVelocity(hook) : _deck.Velocity, near);
+            var hooks = Vector3.Lerp(_deck.Velocity, part.rb != null && !_deck.Far ? part.rb.GetPointVelocity(hook) : _deck.Velocity, near);
             var its = hooks + frame * ((_at - before) / dt);
 
             // kept on it, with no more than a drone can pull; it sees the Mercator turn, and follows a moment later
@@ -290,7 +312,9 @@ namespace MercatorStealthPods
             // in its place: steady there for a moment, then the clamp comes down (to where it is; the longer it takes in rough
             // air, the less still it has to be). It does nothing more itself.
             float slack = Mathf.Clamp(1f + (_waited - 3f) * 0.2f, 1f, 2.5f), angleOff = Quaternion.Angle(rb.rotation, bay);
-            bool still = error.magnitude < 0.12f * slack && (its - _velocity).magnitude < 0.4f * slack && angleOff < 3f * slack;
+            if (_deck.Far) slack = 2.5f;                                        // (its way is known less well)
+            _slip = _deck.Far ? Vector3.Lerp(_slip, its - _velocity, dt / 0.5f) : its - _velocity;
+            bool still = error.magnitude < (_deck.Far ? 0.4f : 0.12f * slack) && _slip.magnitude < 0.4f * slack && angleOff < 3f * slack;
             if (_leg < Hold)
             {
                 _still = still ? _still + dt : 0f;
@@ -299,7 +323,7 @@ namespace MercatorStealthPods
                 _leg = Hold;
                 _waited = 0f;
             }
-            else if (error.magnitude > 0.33f || angleOff > 9f) { _deck.LetGo(this); _leg = Hold - 1; _waited = _still = 0f; }    // blown off it: jaws open, once more
+            else if (error.magnitude > (_deck.Far ? 0.8f : 0.33f) || angleOff > 9f) { _deck.LetGo(this); _leg = Hold - 1; _waited = _still = 0f; }    // blown off it: jaws open, once more
             else if (arm.Closed) { _deck.Catch(this); Release("in the clamp"); }
         }
     }

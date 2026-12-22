@@ -71,6 +71,7 @@ namespace MercatorStealthPods
         /// </summary>
         internal static MeshRenderer[] Dress(GameObject mercator, Transform mount, GameObject pod)
         {
+            if (GameManager.IsHeadless) return new MeshRenderer[0];
             var painted = pod.GetComponentsInChildren<MeshRenderer>(true).Where(r => Slot(r) >= 0 && r.GetComponent<MeshFilter>()?.sharedMesh != null).ToArray();
             if (painted.Length == 0) throw new InvalidOperationException("the pod has no painted skin");
             if (Skin == null)

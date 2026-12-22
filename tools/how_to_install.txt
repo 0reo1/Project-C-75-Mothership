@@ -1,0 +1,39 @@
+C-75 MOTHERSHIP {version}: HOW TO INSTALL
+
+1. In Steam, right-click Nuclear Option, then Manage, then Browse local files.
+   The game's folder opens. NuclearOption.exe is in it.
+
+2. Put everything that is in this zip into that folder, right next to NuclearOption.exe:
+
+       BepInEx   (a folder)
+       winhttp.dll
+       doorstop_config.ini
+
+   If Windows asks for permission, allow it. If it asks whether to replace files, say yes:
+   your other mods and settings stay.
+
+3. Start the game. On the main menu, under "Early Access Version", it now says
+
+       C-75 Mothership {version}
+
+   Then choose the C-75 Mercator. Its loadout screen has "Wingtip Stealth Pods" and
+   "Inner Wing Stealth Pods". Only a few airbases have the C-75. In the mission
+   "Free Flight - Heartland" those are North Boscali Airbase and Agrapol Airbase.
+
+The first time, the game may show a notice, "Engine and Systems Update - Impact on Modding",
+with some files marked in red. Close it, and don't delete those files: they load the mod.
+
+
+THE MAIN MENU DOESN'T SAY SO?
+
+- Look where winhttp.dll is. It has to be in the same folder as NuclearOption.exe, not in
+  a folder of its own inside that one.
+- On Linux and the Steam Deck, set this in the game's launch options in Steam:
+      WINEDLLOVERRIDES="winhttp=n,b" %command%
+- Still nothing: write at https://github.com/0reo1/Project-C-75-Mothership/issues and add
+  the file BepInEx\LogOutput.log from the game's folder. No such file? Say that.
+
+
+TO REMOVE IT, delete BepInEx\plugins\MercatorStealthPods.
+
+With the mod on, the game lists and joins only games that have the same version of it.

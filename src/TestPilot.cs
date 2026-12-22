@@ -3,6 +3,7 @@
 // Unless the stick is moved on purpose it holds height, speed and bank, looks ahead for high ground and climbs over it, and
 // takes over from any stick that would fly it into the ground.
 using System.Collections.Generic;
+using System.Linq;
 using HarmonyLib;
 using UnityEngine;
 
@@ -189,6 +190,13 @@ namespace MercatorStealthPods
             string name = $"{key}#{part!.parentUnit.persistentID} {part.name} {how} {(owner != null ? $"{owner.definition.jsonKey}#{owner.persistentID} " : "")}{(other != null ? other.name : "?")}{(other != null && !other.enabled ? " (off)" : "")}";
             Contacts.TryGetValue(name, out var had);
             Contacts[name] = (had.n + 1, had.n == 0 ? Time.time : had.first, Mathf.Max(had.speed, c.relativeVelocity.magnitude));
+        }
+
+        /// <summary>Whoever leaves its aircraft (a drone's "pilot" can't: the game then puts an error in its log).</summary>
+        [HarmonyPatch(typeof(Aircraft), "StartEjectionSequence")]
+        internal static class EjectPatch
+        {
+            private static void Prefix(Aircraft __instance) => SelfTest.Note($"ejecting from {__instance.definition?.jsonKey} #{__instance.persistentID}, {__instance.radarAlt:0} m over the ground at {__instance.speed:0} m/s, {(__instance.pilots.Length > 0 ? __instance.pilots[0]?.currentState?.GetType().Name : "")}, parts off: {string.Join(", ", __instance.partLookup.Where(p => p == null || p.IsDetached()).Select(p => p == null ? "gone" : p.name).Take(5))}");
         }
     }
 }

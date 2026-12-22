@@ -87,12 +87,14 @@ namespace MercatorStealthPods
 
         private static void Prefix(AutopilotPlane __instance, ref GlobalPosition toDestination, ref bool aimVelocity, ref bool followTerrain, ref float effort, ref float bankAllowed, ref Vector3 targetVel)
         {
-            if (!Departure.Turn(Of(__instance), out var to)) return;
+            var craft = Of(__instance);
+            bool up = GroundGuard.Up(craft, out var to);
+            if (!up && !Departure.Turn(craft, out to)) return;
             toDestination = to;
             aimVelocity = true;
             followTerrain = false;
-            effort = 0.9f;
-            bankAllowed = 75f;
+            effort = up ? 1f : 0.9f;
+            bankAllowed = up ? 25f : 75f;
             targetVel = Vector3.zero;
         }
     }

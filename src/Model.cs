@@ -62,6 +62,7 @@ namespace MercatorStealthPods
         /// <summary>The arm's own material, and what stands in for the drone's skin: the order of the model's two lists of triangles.</summary>
         private static Material[] Paints(GameObject mercator)
         {
+            if (GameManager.IsHeadless) return new Material[2];                 // a server without a screen has no paint, and needs none
             var all = mercator.GetComponentsInChildren<MeshRenderer>(true).SelectMany(x => x.sharedMaterials).Where(m => m != null).Distinct().ToList();
             // one that is lit with a normal, a metal and a shade picture, as this one is: the hold's
             string[] needs = { "_NORMALMAP", "_METALLICSPECGLOSSMAP", "_OCCLUSIONMAP" };

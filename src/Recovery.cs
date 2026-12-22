@@ -46,6 +46,7 @@ namespace MercatorStealthPods
             /// <summary>Still there: the pod not let go, the wing not shot off.</summary>
             public bool Usable => Unit != null && Arm != null && Hardpoint.part != null && !Hardpoint.part.IsDetached() && (Pod == null || !Pod.Gone);
             public bool Loading;                                                // a recovered drone is in it, being made ready
+            public Unit? Coming;                                                // the one its arm came down for
             public float ReadyAt, Since, EmptySince;                            // ready never: nothing left to rearm it with
             public float Weight;                                                // of that drone, on the bay
             public bool Free => Usable && !Loading && Unit.ammo <= 0 && !Unit.gameObject.activeSelf && !Arm.Out;
@@ -78,7 +79,7 @@ namespace MercatorStealthPods
         internal static void Fit(Aircraft aircraft, Hardpoint hardpoint, MountedUnit unit, GameObject arm, PodRelease? pod)
         {
             var deck = aircraft.GetComponent<Deck>();
-            if (deck == null) { deck = aircraft.gameObject.AddComponent<Deck>(); deck.Mother = aircraft; }
+            if (deck == null) { deck = aircraft.gameObject.AddComponent<Deck>(); deck.Mother = aircraft; Flight.Make(aircraft); }
             deck.Bays.RemoveAll(b => b.Unit == null || b.Hardpoint == hardpoint);
             var a = Instantiate(arm, hardpoint.transform, false);
             a.name = "Arrestor arm";
@@ -99,7 +100,11 @@ namespace MercatorStealthPods
             var from = mother.GetComponent<Deck>()?.Bays.Where(b => b.Usable && b.Unit.ammo <= 0).OrderBy(b => Vector3.Distance(b.Unit.transform.position, drone.transform.position)).FirstOrDefault();
             Home[drone] = (mother, from?.Unit);
             GrabPoint.Fit(drone.transform);
-            if (from != null) Handover.Begin(drone, from.Unit);
+            Flight.Make(mother).Launched(drone, from?.Unit);
+            if (from == null) return;
+            Handover.Begin(drone, from.Unit);
+            from.Deck._tellPlaces = 0f;                                          // the others hear of the drone and of its place in one go
+            from.Deck.TellPlaces();
         }
 
         // ---------- which drones ----------
@@ -145,9 +150,130 @@ namespace MercatorStealthPods
 
         /// <summary>Flying smoothly enough to take a drone.</summary>
         internal bool Steady => Flying && Mother.radarAlt > 100f && Mother.speed > 85f && Time.timeSinceLevelLoad - _steadySince > 1f;
-        internal Vector3 Velocity => Mother.rb.linearVelocity;
+        internal Vector3 Velocity { get { if (!Far) return Mother.rb.linearVelocity; Follow(); return Mother.rb.linearVelocity + _more; } }
         /// <summary>What was too much the last time it wasn't.</summary>
         internal string Unsteady = "";
+
+        // Another player's Mercator, as the host has it. The game moves it once a picture, to where that player's game said it would be by now,
+        // and that is a metre or two off its way, back and forth: nothing could hold still under it. What a drone follows is its way
+        // smoothed. On that player's screen, in turn, the drone would be a tenth of a second behind, which at this speed is twenty metres:
+        // so the host tells everybody where it is under the arm, and there it is drawn (Place).
+        internal bool Far => Mother != null && Mother.remoteSim;
+        private GlobalPosition _way, _shown;
+        private Vector3 _steadier, _flown, _change, _more;                       // ..; what it does more than the speed the game gives it here
+        private float _stepAt = -1f, _shownAt = -1f;
+
+        /// <summary>From where the Mercator seems to be, at this physics step, to where it is on its way smoothed; nothing for one flown here.</summary>
+        internal Vector3 Steadier { get { Follow(); return _steadier; } }
+        /// <summary>How hard it turns or climbs, smoothed (m/s²): the game's own reading jumps about for such an aircraft.</summary>
+        internal float Pulling { get { Follow(); return _change.magnitude; } }
+
+        private void Follow()
+        {
+            if (!Far) { _steadier = _change = _more = Vector3.zero; return; }
+            float dt = Time.fixedTime - _stepAt;
+            if (dt == 0f) return;
+            var at = Mother.transform.GlobalPosition();
+            var v = Mother.rb.linearVelocity;
+            float since = Time.fixedTime - _shownAt;
+            var now = _shownAt < 0f || Mathf.Abs(since) > 0.3f ? at : _shown + v * since;      // from where it was drawn last to this step
+            if (_stepAt < 0f || dt > 0.3f || dt < 0f) (_way, _flown, _change, _more) = (now, v, Vector3.zero, Vector3.zero);
+            else
+            {
+                _way += (v + _more) * dt;
+                var off = now - _way;
+                if (off.sqrMagnitude > 900f) (_way, _more) = (now, Vector3.zero);
+                else
+                {
+                    float keep = Mathf.Exp(-dt / 3f);
+                    _way += off * (1f - keep * keep);
+                    _more = Vector3.ClampMagnitude(_more + off * ((1f - keep) * (1f - keep) / dt), 12f);
+                }
+                _change = Vector3.Lerp(_change, Vector3.ClampMagnitude((v - _flown) / dt, 60f), Mathf.Min(1f, dt / 0.6f));
+                _flown = v;
+            }
+            _stepAt = Time.fixedTime;
+            _steadier = _way - at;
+        }
+
+        private void OnEnable() => Application.onBeforeRender += Drawn;
+        private void OnDisable() => Application.onBeforeRender -= Drawn;
+        private void LateUpdate() { if (GameManager.IsHeadless) Drawn(); }      // a server without a screen draws no pictures
+
+        /// <summary>Everything is where this picture will show it.</summary>
+        private void Drawn()
+        {
+            if (Mother == null) return;
+            if (!Server) Place();
+            foreach (var b in Bays) if (b.Arm != null) b.Arm.Drawn();
+            if (Server && Far) (_shown, _shownAt) = (Mother.transform.GlobalPosition(), Time.time);
+        }
+
+        // ---------- the drones near that Mercator, on the other players' screens ----------
+
+        /// <summary>Where the host says a drone is, in the frame of an arm: the one it comes to, or the one it has just left.</summary>
+        private sealed class Spot { public Bay Bay = null!; public Vector3 At, Pace, Rel, Vel; public float Time = -9f, Weight; }
+        private const int PlaceMark = 0x4D54;
+        private const float LeftFor = 4.5f;                                     // seconds a launched one is shown that way
+        private readonly Dictionary<Unit, Spot> _spots = new Dictionary<Unit, Spot>();
+        private float _tellPlaces;
+
+        /// <summary>The host: the drones on their way in, and those just launched (mm).</summary>
+        private void TellPlaces()
+        {
+            if (!Far || Time.time < _tellPlaces) return;                        // (both flown on this machine, they are drawn together everywhere)
+            _tellPlaces = Time.time + 0.1f;
+            var l = new List<int> { PlaceMark };
+            void Add(Unit drone, Bay bay, Vector3 at, bool leaving)
+            {
+                var station = Station(bay);
+                if (station == null) return;
+                l.AddRange(new[] { unchecked((int)drone.persistentID.Id), Mother.weaponStations.IndexOf(station), station.Weapons.IndexOf(bay.Unit), Mathf.RoundToInt(at.x * 1000f), Mathf.RoundToInt(at.y * 1000f), Mathf.RoundToInt(at.z * 1000f), leaving ? 1 : 0 });
+            }
+            foreach (var c in Coming) if (c.Under(out var bay, out var at)) Add(c.Drone, bay, at, false);
+            if (Flight.Of(Mother) is Flight flight)
+                foreach (var d in flight.Out)
+                    if (Time.timeSinceLevelLoad - d.LaunchedAt < LeftFor && d.Craft != null && Home.TryGetValue(d.Craft, out var home) && Bays.FirstOrDefault(b => b.Unit == home.from) is Bay from && from.Arm != null)
+                        Add(d.Craft, from, from.Arm.transform.InverseTransformPoint(d.Craft.rb.position - Steadier), true);
+            if (l.Count > 1) Mother.RpcRearm(new RearmEventArgs { Rearmer = Mother, Stations = l.ToArray() });
+        }
+
+        private void Places(int[] s)
+        {
+            for (int i = 1; i + 6 < s.Length; i += 7)
+            {
+                if (!UnitRegistry.TryGetUnit(new PersistentID { Id = unchecked((uint)s[i]) }, out var u) || u == null || s[i + 1] < 0 || s[i + 1] >= Mother.weaponStations.Count) continue;
+                var weapons = Mother.weaponStations[s[i + 1]].Weapons;
+                var bay = s[i + 2] >= 0 && s[i + 2] < weapons.Count ? Bays.FirstOrDefault(b => b.Unit == weapons[s[i + 2]]) : null;
+                if (bay == null) continue;
+                var at = new Vector3(s[i + 3], s[i + 4], s[i + 5]) / 1000f;
+                float dt = 0f;
+                if (!_spots.TryGetValue(u, out var spot) || spot.Bay != bay) _spots[u] = spot = new Spot { Bay = bay, Rel = at, Weight = s[i + 6] == 1 ? 1f : 0f };     // one that is launched is there at once
+                else dt = Time.time - spot.Time;
+                if (dt > 0.02f) spot.Pace = Vector3.ClampMagnitude(Vector3.Lerp(spot.Pace, (at - spot.At) / dt, 0.5f), 60f);
+                (spot.At, spot.Time) = (at, Time.time);
+            }
+        }
+
+        /// <summary>
+        /// Just before a picture, after the game has put the drones where the network has them: from there to where they are beside the
+        /// Mercator, gradually; and back again when the host says no more of them.
+        /// </summary>
+        private void Place()
+        {
+            float dt = Mathf.Min(Time.deltaTime, 0.1f);
+            foreach (var u in _spots.Keys.ToList())
+            {
+                var spot = _spots[u];
+                if (u == null || u.disabled || spot.Bay.Arm == null) { _spots.Remove(u!); continue; }
+                float old = Time.time - spot.Time;
+                spot.Weight = Mathf.MoveTowards(spot.Weight, old < 0.8f ? 1f : 0f, dt / 3.5f);
+                if (spot.Weight <= 0f && old > 1f) { _spots.Remove(u); continue; }
+                spot.Rel = Vector3.SmoothDamp(spot.Rel, spot.At + spot.Pace * Mathf.Min(old, 4f), ref spot.Vel, 0.2f, 80f, Mathf.Max(dt, 0.0001f));
+                var arm = spot.Bay.Arm.transform;
+                u.transform.position = Vector3.Lerp(u.transform.position, arm.TransformPoint(spot.Rel), Mathf.SmoothStep(0f, 1f, spot.Weight));
+            }
+        }
 
         private WeaponStation? Station(Bay bay) => Mother.weaponStations.FirstOrDefault(s => s.Weapons.Contains(bay.Unit));
 
@@ -160,13 +286,15 @@ namespace MercatorStealthPods
             foreach (var b in Bays) if (b.Loading && b.Unit.ammo > 0) Clear(b);  // re-armed at a base meanwhile
             if (!Server || Mother.disabled) return;
             var t = Mother.transform;
-            if (Mathf.Abs(Mathf.DeltaAngle(0f, t.eulerAngles.z)) > 32f || Mathf.Abs(Mother.rb.linearVelocity.y) > 28f || Mother.gForce > 1.5f)
+            if (Mathf.Abs(Mathf.DeltaAngle(0f, t.eulerAngles.z)) > 32f || Mathf.Abs(Mother.rb.linearVelocity.y) > 28f || (!Far && Mother.gForce > 1.5f))
             {
                 _steadySince = Time.timeSinceLevelLoad;
                 Unsteady = $"bank {Mathf.DeltaAngle(0f, t.eulerAngles.z):0}, climbing {Mother.rb.linearVelocity.y:0} m/s, g {Mother.gForce:0.0}";
             }
+            if (Far && Pulling > 1.5f * 9.81f) { _steadySince = Time.timeSinceLevelLoad; Unsteady = $"turning or climbing with {Pulling / 9.81f:0.0} g"; }
             Coming.RemoveAll(c => !c.Alive);
             foreach (var lane in Lanes) Work(lane);
+            TellPlaces();
 
             if (Time.timeSinceLevelLoad < _check) return;
             _check = Time.timeSinceLevelLoad + 1f;
@@ -195,10 +323,10 @@ namespace MercatorStealthPods
         /// <summary>One way in: whose turn it is, where to, and the arm there.</summary>
         private void Work(Lane lane)
         {
-            if (lane.Active != null && !Coming.Contains(lane.Active)) lane.Active = null;
+            if (lane.Active != null && (!Coming.Contains(lane.Active) || lane.Active.CalledOff)) lane.Active = null;
             // its own place first, then the nearest
             if (lane.Active == null && Flying)
-                lane.Active = Coming.Where(c => Waiting(c) && Way(c.Drone, lane.Pods)).OrderBy(c => Own(c.Drone) != null ? 0 : 1).ThenBy(c => c.Distance).FirstOrDefault();
+                lane.Active = Coming.Where(c => Waiting(c) && !c.CalledOff && Way(c.Drone, lane.Pods)).OrderBy(c => Own(c.Drone) != null ? 0 : 1).ThenBy(c => c.Distance).FirstOrDefault();
 
             if (lane.For != null && !lane.For.Usable) lane.For = null;                          // shot off meanwhile
             if (lane.For != null && !lane.For.Arm.Out && lane.For.Loading) lane.For = null;     // taken aboard: the next one may come
@@ -323,6 +451,8 @@ namespace MercatorStealthPods
         internal static bool Heard(Unit unit, RearmEventArgs args)
         {
             var deck = unit.GetComponent<Deck>();
+            if (Flight.Told(unit, args)) return true;
+            if (args.Stations != null && args.Stations.Length > 0 && args.Stations[0] == PlaceMark) { if (!Server && deck != null) deck.Places(args.Stations); return true; }
             if (args.Stations == null || args.Stations.Length != 4 || args.Stations[0] != Mark) { if (deck != null) deck.Restock(args); return false; }
             if (Server) return true;                                            // done already
             if (deck == null || args.Stations[2] >= deck.Mother.weaponStations.Count) return true;
@@ -338,7 +468,7 @@ namespace MercatorStealthPods
             bay.Since = Time.timeSinceLevelLoad;
             switch (what)
             {
-                case Do.Lower: bay.Arm.Lower(); if (drone != null) GrabPoint.Fit(drone.transform).Set(true); Report("Hammerhead on approach: arrestor arm down"); break;
+                case Do.Lower: bay.Coming = drone; bay.Arm.Lower(); if (drone != null) GrabPoint.Fit(drone.transform).Set(true); Report("Hammerhead on approach: arrestor arm down"); break;
                 case Do.PutAway: bay.Arm.PutAway(); break;
                 case Do.Catch:
                     bay.Arm.CatchPoint(out var at, out var turn);
@@ -456,9 +586,10 @@ namespace MercatorStealthPods
         }
     }
 
-    [HarmonyPatch(typeof(Unit), nameof(Unit.UserCode_RpcRearm_1512805087))]
+    [HarmonyPatch]
     internal static class DeckMessagePatch
     {
+        private static System.Reflection.MethodBase TargetMethod() => Plugin.Generated(typeof(Unit), "UserCode_RpcRearm_");
         private static bool Prefix(Unit __instance, RearmEventArgs args) => !Deck.Heard(__instance, args);
     }
 
@@ -472,6 +603,7 @@ namespace MercatorStealthPods
         private static void Prefix(Pilot __instance, ref PilotBaseState state)
         {
             if (!(state is AIPilotLandingState) || __instance.aircraft == null) return;
+            if (Flight.Keep(__instance.aircraft, out var keep)) { state = keep; return; }
             var deck = Deck.For_(__instance.aircraft);
             if (deck != null) state = new RecoveryPilot(deck);
         }
@@ -484,7 +616,7 @@ namespace MercatorStealthPods
     [HarmonyPatch(typeof(WeaponStation), nameof(WeaponStation.LaunchMount))]
     internal static class LaunchOrderPatch
     {
-        private static bool Prefix(WeaponStation __instance, Unit owner)
+        private static bool Prefix(WeaponStation __instance, Unit owner, Unit target)
         {
             var deck = owner != null ? owner.GetComponent<Deck>() : null;
             if (deck == null || !__instance.Weapons.Any(w => w is MountedUnit)) return true;
@@ -492,6 +624,8 @@ namespace MercatorStealthPods
             Deck.Line(__instance, Blocked);
             var loaded = __instance.Weapons.Where(w => w != null && w.ammo > 0).ToList();
             if (owner!.LocalSim && loaded.Count > 0 && loaded.All(Blocked)) { deck.Report("Hammerhead coming aboard: wait to launch"); return false; }
+            // launched at a target: that is its first order
+            if (Deck.Server && loaded.FirstOrDefault(w => !Blocked(w)) is Weapon first) { if (target != null && target.NetworkHQ != owner.NetworkHQ) Flight.FiredAt[first] = target; else Flight.FiredAt.Remove(first); }
             return true;
         }
     }
