@@ -72,7 +72,7 @@ The pods and pylons take on whatever livery the Mercator wears: stock, Steam Wor
 ## Install
 
 1. Install [BepInEx 5](https://github.com/BepInEx/BepInEx/releases) and Blueprinter (both are in the NOMM mod manager).
-2. Download [`MercatorStealthPods.dll`](dist/MercatorStealthPods.dll) and put it in `Nuclear Option/BepInEx/plugins/MercatorStealthPods/`.
+2. Download the zip from the [latest release](https://github.com/0reo1/Project-C-75-Mothership/releases/latest) and extract it into your `Nuclear Option` folder.
 3. Start the game. In the C-75's loadout screen, pick drones under **Wingtip Stealth Pods** and **Inner Wing Stealth Pods**.
 
 Made for game version 0.35. No other mods are needed. Delete the folder to remove it.

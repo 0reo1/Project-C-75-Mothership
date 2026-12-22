@@ -1,0 +1,25 @@
+# Pushing a tag such as v1.0.1 publishes a release with what is in dist/ and the text in .github/release-notes.md
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pack
+        run: |
+          to=pack/BepInEx/plugins/MercatorStealthPods
+          mkdir -p "$to"
+          cp dist/MercatorStealthPods.dll "$to/"
+          cp LICENSE "$to/LICENSE.txt"
+          sed -n '/^## Notice/,/^## Licence/p' README.md | grep '^> ' | sed 's/^> //' > "$to/NOTICE.txt"
+          test -s "$to/NOTICE.txt"
+          (cd pack && zip -r "../C-75-Mothership-$GITHUB_REF_NAME.zip" BepInEx)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "C-75-Mothership-$GITHUB_REF_NAME.zip" dist/MercatorStealthPods.dll --title "C-75 Mothership $GITHUB_REF_NAME" --notes-file .github/release-notes.md --verify-tag
