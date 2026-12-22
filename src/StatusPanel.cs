@@ -91,6 +91,10 @@ namespace MercatorStealthPods
                     Doing.Holding => "HOLDING",
                     Doing.Returning => "COMING HOME",
                     Doing.Approach => "ON APPROACH",
+                    Doing.Waiting => "WAITING FOR YOU",
+                    Doing.Patrolling => "HUNTING",
+                    Doing.Searching => "SEARCHING",
+                    Doing.StandingBy => far < 900f ? "READY FOR ORDERS" : "JOINING YOU",
                     _ => "LANDING AT BASE",
                 };
                 bool empty = d.Arms.Length > 0 && d.Arms.All(c => c == '0' || c == '+'), thirsty = d.Fuel < 0.25f;
@@ -106,6 +110,9 @@ namespace MercatorStealthPods
             if (busy.Count > 0) _line.Append(", ").Append(busy.Count).Append(" REARMING ").Append(Mathf.Max(0, Mathf.CeilToInt(busy.Min(b => b.ReadyAt) - Time.timeSinceLevelLoad))).Append('s');
             if (held > 0) _line.Append(", ").Append(held).Append(" IN HOLD");
             if (spent > 0) _line.Append(", ").Append(spent).Append(" EMPTY");
+            // why nobody comes aboard
+            if (_flight.Out.Any(d => d.Now == Doing.Waiting || d.Now == Doing.Approach || (d.Now == Doing.Returning && d.Craft != null && Vector3.Distance(d.Craft.transform.position, _flight.Mother.transform.position) < 2500f)) && Deck.NotNow(_flight.Mother) is string not && not != "")
+                _line.Append('\n').Append(Full).Append(Warn).Append(" TO TAKE THEM ABOARD ").Append(not).Append(Same);
         }
 
         private static string Fit(string s, int n) => s.Length > n ? s.Substring(0, n) : s.PadRight(n);

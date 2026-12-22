@@ -44,24 +44,31 @@ game's drone climbs straight back up into the wing it dropped from.
 ## Orders
 
 The wheel has six entries: attack my target, escort me, hold here, come home, hunt freely, choose drones. It opens with a key
-of its own (`WheelKey`, C) or out of the game's radial menu, by resting on *Hammerheads* for 0.3 s. *Choose drones* goes on
-through all of them, each class, and each drone while you rest on it; the next order is for those, then it is all of them again.
+of its own (`WheelKey`, C) or out of the game's radial menu, by resting on *Hammerheads* for 0.3 s. Where the game shows no HUD,
+outside and behind the map, the button of the radial menu opens it directly. It takes a stick, a mouse, a hat or buttons, as set
+for the game's menu. Tapped, it stays open for 5 seconds. *Choose drones* goes on through all of them, each class, and each drone
+while you rest on it; the next order within 30 seconds is for those, then it is all of them again.
 
-- **Attack my target**: the targets you have selected, up to twelve, and no others. Drones that carry nothing that can hurt
-  them don't go, and Guardians stay unless you choose them. A target that isn't where it was last seen they look for for 45
-  seconds. Then they go back to what they did before.
-- **Escort me**: 180 m or more to the side of the Mercator. They leave their place for aircraft within 20 km and air defences
-  within 12 km of it. If the Mercator lands or flies slower than 95 m/s, they circle over it.
-- **Hold here**: a circle of 2.5 km round where the Mercator was, against what comes within 12 km of it.
-- **Come home**: back aboard, whatever they were doing.
-- **Hunt freely**: the game's own way, but no further than `HuntRadius` (40 km) from the Mercator. All start with this, the
-  Guardians with *escort me*.
+- **Attack my target**: the targets you have selected, up to twelve, and no others. They go straight for them. Drones that carry
+  nothing that can hurt them don't go, and say why; Guardians stay unless you choose them. A target that isn't where it was last
+  seen they look for for 45 seconds. Not a shot goes to anything else, however near it stands. Afterwards they go back to what they
+  were told before. Those that had no order fly beside the Mercator (*ready for orders*) and shoot at nobody until they get one.
+- **Escort me**: 180 m or more to the side of the Mercator. Once there, they leave their place for aircraft within 15 km and air
+  defences within 8 km of it, and go no further than 11 km. If the Mercator lands or flies slower than 95 m/s, they circle over it.
+- **Hold here**: a circle of 2.5 km round where the Mercator was, against what comes within 10 km of it.
+- **Come home**: back aboard, whatever they were doing. While the Mercator can't take them (below 60 m, slower than 70 m/s) they
+  wait beside it.
+- **Hunt freely**: the game's own way, but no further than `HuntRadius` (40 km) from the Mercator. With nothing to hunt they fly
+  some 3 km ahead of it. All start with this, the Guardians with *escort me*.
+
+An order counts over the drone's own ideas, until the next one. It doesn't shy away from air defences on its way, and it obeys also
+without weapons or low on fuel. Two things come before an order: dodging a missile, and coming home with the last 6 % of fuel.
 
 If their Mercator is lost, escorts and those that hold go back to the game's own AI one after the other, five seconds apart: all at
 once they would turn for the same base and could run into each other.
 
-Whatever their orders, drones that are out of weapons or low on fuel come home. One launched with a target selected goes for
-that first. The list on the screen (`ShowStatus`) shows ammunition as "2+2", inner bays first; "L85" is a Guardian's laser with
+Drones you haven't told anything come home when they are out of weapons, low on fuel, or have had nothing to do for 15 seconds.
+Those told to escort or to hold stay until you call them; those told to hunt come home when they are out of weapons. One launched with a target selected goes for that first. The list on the screen (`ShowStatus`) shows ammunition as "2+2", inner bays first; "L85" is a Guardian's laser with
 85 % charge.
 
 ## Guardians
@@ -121,8 +128,8 @@ Fly reasonably straight while one is on its way in: less than about 30 degrees o
 In a hard turn it backs off and waits. A steady turn is fine. No bay launches while a bay's
 arm is out; the pods still do.
 
-A drone lands at an air base as before if there is no room, its Mercator is lost or on the ground, or a part of it has been
-shot off.
+A drone lands at an air base as before if there is no room, its Mercator is lost, or a part of it has been shot off. If the
+Mercator is only too low, too slow or on the ground, it waits for it.
 
 Settings, in `BepInEx\config\c75.mothership.cfg`: `Enabled` and `ReloadSeconds` under `[Recovery]`; `WheelKey`, `HuntRadius`,
 `ShowStatus` and `GroundGuard` under `[Orders]`. In multiplayer the host's count, but for the key and the list. With recovery
@@ -206,6 +213,15 @@ On a dedicated server, without a screen, the models have no paint. Everything el
   Results and pictures go to `BepInEx\MercatorStealthPods-selftest`.
 
 `python tools/pack.py` makes the zip for players, with BepInEx as its authors publish it. The release workflow runs the same.
+
+### Changes and releases
+
+Whatever changes for players goes under *Unreleased* in [CHANGELOG.md](../CHANGELOG.md) together with the change itself. A push that
+changes the mod and not the changelog gets a red mark on GitHub (`tools/changelog.py check`).
+
+To publish: raise the version in `src/Plugin.cs` and `MercatorStealthPods.csproj`, run `python tools/changelog.py release 1.2.0`, copy
+the build to `dist/`, commit, and push the tag `v1.2.0`. The workflow compares all of these, makes the release's text from the
+changelog, and publishes nothing if they don't fit.
 
 ## Models
 

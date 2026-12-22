@@ -28,7 +28,7 @@ namespace MercatorStealthPods
     [BepInDependency("com.nikkorap.blueprinter", BepInDependency.DependencyFlags.SoftDependency)]     // not needed; where it is, it comes first
     public class Plugin : BaseUnityPlugin
     {
-        public const string Guid = "c75.mothership", Version = "1.1.0";
+        public const string Guid = "c75.mothership", Version = "1.1.1";
         private const string Game = "0.35";                                     // the version it is made for
         internal const string MercatorKey = "CargoJet1", DroneKey = "UCAV1";    // C-75 Mercator, Q-4D Hammerhead
 
@@ -47,14 +47,14 @@ namespace MercatorStealthPods
             Log = Logger;
             Recovery = Config.Bind("Recovery", "Enabled", true, "Hammerheads a Mercator launched come back to it when they are done, and are rearmed aboard: twice in each drop bay, once in each wing pod, which breaks away when that is used. Off: they land at air bases, as in the game, and a pod breaks away with its first launch. The host's setting counts.");
             ReloadSeconds = Config.Bind("Recovery", "ReloadSeconds", 60f, new ConfigDescription("Seconds a recovered Hammerhead takes to be refuelled, rearmed and ready again.", new AcceptableValueRange<float>(5f, 600f)));
-            WheelKey = Config.Bind("Orders", "WheelKey", KeyCode.C, "Hold this key in a Mercator for the wheel of orders to its Hammerheads; choose with the mouse, or with the number keys 1 to 6, and let go. (The wheel is also in the game's own radial menu, under Hammerheads: on a gamepad, hold D-Pad Left.)");
+            WheelKey = Config.Bind("Orders", "WheelKey", KeyCode.C, "Hold this key in a Mercator for the wheel of orders to its Hammerheads; choose with the mouse, or with the number keys 1 to 6, and let go. Tapped, it stays open: tap again to give the order. (The wheel is also in the game's own radial menu, under Hammerheads: on a gamepad, hold D-Pad Left. In the outside views that opens it directly.)");
             HuntRadius = Config.Bind("Orders", "HuntRadius", 40f, new ConfigDescription("How far from their Mercator Hammerheads look for targets of their own when they hunt freely (km). 0: anywhere, as in the game. The host's setting counts.", new AcceptableValueRange<float>(0f, 200f)));
             Status = Config.Bind("Orders", "ShowStatus", true, "The list of your Hammerheads on the screen while you fly a Mercator: what each is doing, its weapons and fuel, and the reloads left aboard.");
             Guard = Config.Bind("Orders", "GroundGuard", true, "Hammerheads launched from a Mercator pull up before they fly into the ground. The host's setting counts.");
             SelfTestRun = Config.Bind("Developer", "SelfTest", false,
                 "Once, in the next single-player mission: fly a Mercator with the pods, check them, launch the drones, take pictures (BepInEx/MercatorStealthPods-selftest). Turns itself off.");
             SelfTestQuit = Config.Bind("Developer", "SelfTestQuit", true, "Quit the game when the self-test is done.");
-            SelfTestParts = Config.Bind("Developer", "SelfTestParts", "all", "Which parts of the self-test to run, separated by commas: menu, old, kit, livery, strike, launch, smooth, recover, rearm, orders, aimed, wheel, escort, shield, radar, ground, manoeuvre, fly, takeoff; or all. (Alone: encyclopedia; twohost and twojoin.)");
+            SelfTestParts = Config.Bind("Developer", "SelfTestParts", "all", "Which parts of the self-test to run, separated by commas: menu, old, kit, livery, strike, launch, smooth, recover, rearm, orders, obey, obeyhome, focus, aimed, wheel, escort, shield, radar, ground, manoeuvre, fly, takeoff; or all. (Alone: encyclopedia; twohost and twojoin.)");
 
             // on an object of its own, which nothing in the game can take away (BepInEx's is open to that by default)
             var home = new GameObject("C-75 Mothership") { hideFlags = HideFlags.HideAndDontSave };
@@ -62,6 +62,7 @@ namespace MercatorStealthPods
             home.AddComponent<SelfTest>();
             home.AddComponent<PaintShop>();
             home.AddComponent<Loaded.Net>();
+            home.AddComponent<Wheel>();
             var harmony = new Harmony(Guid);
             // what the pods and the way home need: without these nothing is added at all
             try { foreach (var patch in new[] { typeof(PodDoorsPatch), typeof(OldLoadoutPatch), typeof(DroneLaunchedPatch), typeof(DepartureSteeringPatch), typeof(ArmFittedPatch), typeof(DeckMessagePatch), typeof(HomewardPatch), typeof(LaunchOrderPatch), typeof(KeepSimplePatch), typeof(Loaded.VersionPatch), typeof(Loaded.ServerPatch), typeof(Loaded.MenuPatch) }) harmony.PatchAll(patch); }
@@ -73,7 +74,7 @@ namespace MercatorStealthPods
                 return;
             }
             // the rest can each be missing (an update of the game may move something) without taking the others with it
-            foreach (var patch in new[] { typeof(TargetChoicePatch), typeof(OrderMessagePatch), typeof(LaserChoicePatch), typeof(LaserSafetyPatch), typeof(WheelActionsPatch), typeof(WheelAllowedPatch), typeof(WheelTriggerPatch), typeof(WheelUpdatePatch), typeof(Loaded.LinePatch) })
+            foreach (var patch in new[] { typeof(TargetChoicePatch), typeof(ShotsPatch), typeof(OrderMessagePatch), typeof(LaserChoicePatch), typeof(LaserSafetyPatch), typeof(WheelActionsPatch), typeof(WheelAllowedPatch), typeof(WheelTriggerPatch), typeof(WheelUpdatePatch), typeof(WheelInUsePatch), typeof(WheelViewPatch), typeof(Loaded.LinePatch) })
                 try { harmony.PatchAll(patch); }
                 catch (Exception e) { Log.LogError($"{patch.Name} doesn't fit this version of the game: {e.Message}"); }
         }

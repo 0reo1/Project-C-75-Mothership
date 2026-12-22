@@ -114,6 +114,25 @@ namespace MercatorStealthPods
             }
             yield return Until("six launched by the other player", () => f.Out.Count == InAll, 90f);
             yield return Until("the order to escort", () => f.Out.Count > 0 && f.Out.All(d => d.Standing == Order.Escort), 60f);
+            if (!Quick)
+            {
+                // six trucks close together; the other player picks one of them: that one, and no other
+                var foe = FactionRegistry.HQLookup.Values.First(h => h != null && h != hq);
+                var trucks = Trucks(a, foe, 6, out _);
+                var harmony = new Harmony(Plugin.Guid + ".shots");
+                foreach (var m in AccessTools.GetDeclaredMethods(typeof(Spawner)).Where(m => m.Name == nameof(Spawner.SpawnMissile))) harmony.Patch(m, postfix: new HarmonyMethod(AccessTools.Method(typeof(SelfTest), nameof(CountShot))));
+                Shots.Clear();
+                float seen = 0f; Unit? told = null; Order was = Order.Hunt;
+                bool Hit() { if (Time.time > seen) { seen = Time.time + 1.5f; foreach (var t in trucks) if (t != null && !t.disabled) hq.RpcUpdateTrackingInfo(t.persistentID); } if (told == null) { told = f.Out.SelectMany(d => d.Targets).FirstOrDefault(); if (told != null) was = f.Out.First(d => d.Targets.Count > 0).Standing; } return !ReferenceEquals(told, null) && (told == null || told.disabled); }
+                yield return Until("the target the other player picked", Hit, 200f);
+                int wrong = Shots.Count(s => !ReferenceEquals(s.at, told)), lost = trucks.Count(t => !ReferenceEquals(t, told) && (t == null || t.disabled));
+                Line($"  {Shots.Count} missiles and bombs, {wrong} of them at others; others lost: {lost}");
+                if (wrong > 0 || lost > 0 || trucks.Count < 4) Fail("drones went for something the other player didn't pick");
+                yield return new WaitForSeconds(20f);
+                Line($"  20 s later, told to {was} before: {Said(f)}");
+                harmony.UnpatchSelf();
+                foreach (var t in trucks) if (t != null) Destroy(t.gameObject);
+            }
             if (!Quick) yield return Until("the Guardians beside it", () => f.Out.Where(d => d.Kind == Hammerheads.Guardian).All(d => d.Craft.pilots[0].currentState is EscortPilot p && p.Off < 200f), 90f);
             // missiles for its Guardians
             var enemy = FactionRegistry.HQLookup.Values.First(h => h != null && h != hq);
@@ -211,6 +230,24 @@ namespace MercatorStealthPods
             yield return new WaitForSeconds(3f);
             Line($"  \"{text}\" on the wheel, three seconds later: {Said(f)}");
             if (f.Out.Any(d => d.Standing != Order.Escort)) Fail("the order to escort didn't arrive");
+            if (!Quick)
+            {
+                // one of the trucks the host puts there, and "attack" on the wheel
+                Unit? truck = null;
+                for (float end = Time.time + 60f; truck == null && Time.time < end;) { yield return new WaitForSeconds(0.5f); truck = UnitRegistry.allUnits.OfType<GroundVehicle>().Where(v => v != null && !v.disabled && v.NetworkHQ != null && v.NetworkHQ != hq && hq.IsTargetBeingTracked(v) && Vector3.Distance(v.transform.position, a.transform.position) < 14000f).OrderBy(v => Vector3.Distance(v.transform.position, a.transform.position)).FirstOrDefault(); }
+                if (truck == null) Fail("no truck to be seen here");
+                else
+                {
+                    a.weaponManager.ClearTargetList();
+                    a.weaponManager.AddTargetList(truck);
+                    Wheel.TestHold = true; yield return new WaitForSecondsRealtime(0.3f); Wheel.TestPoint = new Vector2(0f, 0.9f); yield return new WaitForSecondsRealtime(0.4f);
+                    string attack = Wheel.Text; Wheel.TestHold = false; yield return new WaitForSecondsRealtime(0.2f); Wheel.TestPoint = null;
+                    yield return new WaitForSeconds(3f);
+                    Line($"  \"{attack}\" on the wheel, three seconds later: {Said(f)}");
+                    for (float end = Time.time + 200f; truck != null && !truck.disabled && Time.time < end;) yield return new WaitForSeconds(0.5f);
+                    Line($"  the target is {(truck == null || truck.disabled ? "gone" : "STILL THERE")}");
+                }
+            }
             // the lasers, seen from here
             float beams = 0f, out_ = 0f; bool shown = false;
             for (float t0 = Time.time; Time.time - t0 < (Quick ? 1f : 190f);)

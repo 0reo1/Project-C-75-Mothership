@@ -109,14 +109,37 @@ namespace MercatorStealthPods
 
         // ---------- which drones ----------
 
-        /// <summary>The Mercator to go back to, if there is one that can take the drone: its own first, then the nearest.</summary>
+        /// <summary>
+        /// The Mercator to go back to, if there is one that can take the drone now: its own as long as that has a place for it (if it is too low
+        /// or too slow just then, none: the drone waits for it); without that, the nearest.
+        /// </summary>
         internal static Deck? For_(Aircraft drone)
         {
-            if (!Plugin.Recovery.Value || !Server || !Home.TryGetValue(drone, out var own) || (Refused.TryGetValue(drone, out float until) && Time.timeSinceLevelLoad < until)) return null;
-            if (drone.partLookup.Any(p => p != null && p.IsDetached())) return null;
+            if (!Plugin.Recovery.Value || !Server || !Home.TryGetValue(drone, out var own) || Damaged(drone)) return null;
+            if (Never(drone, own.mother) == null) { var hers = own.mother.GetComponent<Deck>(); return hers.CanTakeAnother ? hers : null; }
+            if (Refused.TryGetValue(drone, out float until) && Time.timeSinceLevelLoad < until) return null;
             return UnitRegistry.allAircraft.Where(a => a != null && !a.disabled && a.NetworkHQ == drone.NetworkHQ && Vector3.Distance(a.transform.position, drone.transform.position) < 60000f)
                                .Select(a => a.GetComponent<Deck>()).Where(d => d != null && d.CanTakeAnother)
-                               .OrderBy(d => d.Mother == own.mother ? 0 : 1).ThenBy(d => Vector3.Distance(d.Mother.transform.position, drone.transform.position)).FirstOrDefault();
+                               .OrderBy(d => Vector3.Distance(d.Mother.transform.position, drone.transform.position)).FirstOrDefault();
+        }
+
+        private static bool Damaged(Aircraft drone) => drone.partLookup.Any(p => p != null && p.IsDetached());
+
+        /// <summary>Why that Mercator will not take the drone, now or later; null if it will.</summary>
+        internal static string? Never(Aircraft drone, Aircraft? mother)
+        {
+            if (Server && !Plugin.Recovery.Value) return "lands at a base, recovery is switched off";
+            if (Damaged(drone)) return "is damaged and lands at a base";
+            var deck = mother != null && !mother.disabled ? mother.GetComponent<Deck>() : null;
+            return deck == null || !deck.Bays.Any(b => b.Usable) || deck.Aboard >= deck.Capacity ? "lands at a base, there is no place left aboard" : null;
+        }
+
+        /// <summary>What keeps a Mercator from taking a drone aboard just now, for its pilot; nothing if it can. By what everybody can see of it.</summary>
+        internal static string NotNow(Aircraft mother)
+        {
+            if (mother.radarAlt < 100f) return "FLY HIGHER THAN 100 M";
+            if (mother.speed < 85f) return "FLY FASTER THAN 310 KM/H";
+            return Mathf.Abs(Mathf.DeltaAngle(0f, mother.transform.eulerAngles.z)) > 32f || Mathf.Abs(mother.rb.linearVelocity.y) > 28f ? "FLY LEVEL" : "";
         }
 
         /// <summary>Taken aboard: only a shell, until it is removed.</summary>
@@ -124,11 +147,15 @@ namespace MercatorStealthPods
 
         internal static void Refuse(Aircraft drone, float seconds) => Refused[drone] = Time.timeSinceLevelLoad + seconds;
 
-        internal bool Flying => Mother != null && !Mother.disabled && Mother.radarAlt > 60f && Mother.speed > 70f;
+        /// <summary>The self-test plays a Mercator too low to take a drone.</summary>
+        internal static bool TestLow;
+        internal bool Flying => !TestLow && Mother != null && !Mother.disabled && Mother.radarAlt > 60f && Mother.speed > 70f;
         internal int Aboard => Hold.Count + Bays.Count(b => b.Usable && !b.Free);
         /// <summary>Reloads left in all of it.</summary>
         internal int Supplies => Bays.Where(b => b.Usable).Sum(b => b.Supplies);
-        internal bool CanTakeAnother => Flying && Aboard + Coming.Count(c => !(LaneOf(c)?.For is Bay b) || b.Free) < Bays.Count(b => b.Usable) + (Bays.Any(b => b.Usable && b.Pod == null) ? HoldRoom : 0);
+        /// <summary>Drones it has room for, with the hold behind its drop bays.</summary>
+        internal int Capacity => Bays.Count(b => b.Usable) + (Bays.Any(b => b.Usable && b.Pod == null) ? HoldRoom : 0);
+        internal bool CanTakeAnother => Flying && Aboard + Coming.Count(c => !(LaneOf(c)?.For is Bay b) || b.Free) < Capacity;
         /// <summary>The way in this drone has been given, if it is its turn.</summary>
         internal Lane? LaneOf(RecoveryPilot pilot) => Lanes.FirstOrDefault(l => l.Active == pilot);
         internal bool Waiting(RecoveryPilot pilot) => LaneOf(pilot) == null;

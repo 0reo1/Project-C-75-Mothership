@@ -1,0 +1,19 @@
+# A push that changes the mod says in CHANGELOG.md what is different for players, or [no changelog] in its commit message.
+name: Changelog
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Does the changelog say what changed?
+        env:
+          SINCE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 tools/changelog.py check "$SINCE"

@@ -38,6 +38,8 @@ Only a few airbases have the C-75. A quick way to try it is the single-player mi
 
 Made for game version 0.35. It needs no other mods, not even Blueprinter, and works alongside them. To remove it, delete it from `BepInEx/plugins`.
 
+**What's new?** Every addition, change and fix, version by version, is in the [changelog](CHANGELOG.md).
+
 ## What it does
 
 ### Four stealth pods
@@ -89,12 +91,14 @@ Open the orders wheel and pick one:
 
 | | Order | What they do |
 |---|---|---|
-| 1 | **Attack my target** | Go for the targets you have selected, and nothing else, then carry on as before |
-| 2 | **Escort me** | Fly beside you, and take on aircraft and air defences that come near |
+| 1 | **Attack my target** | Go for the targets you have selected, and nothing else, then come back to you or to what you told them before |
+| 2 | **Escort me** | Fly beside you, and take on only what comes close |
 | 3 | **Hold here** | Circle where you are now, and guard that place |
-| 4 | **Come home** | Break off and come back aboard |
+| 4 | **Come home** | Break off and come back aboard; if you can't take them yet, they wait beside you |
 | 5 | **Hunt freely** | Find their own targets, up to 40 km from you |
 | 6 | **Choose drones** | Who the next order is for: all of them, one class, or a single drone |
+
+An order counts, whatever they are doing. A drone that can't follow one says so at once, and why.
 
 A list on the screen shows what each drone is doing, its ammunition, fuel and distance, and how many reloads you have left. Launch a drone with a target selected and it goes for that target first.
 
@@ -137,9 +141,10 @@ The pods and pylons take on whatever livery the Mercator wears: stock, Steam Wor
 ## Use it
 
 - Launch as from the drop bays: choose the drone in the weapon list and fire. The pods go first.
-- **Orders, gamepad:** hold D-Pad Left for the game's radial menu and rest on **Hammerheads** for a moment: the orders wheel opens. Let the stick come back to the middle, push it to an order, and let go of the D-Pad.
+- **Orders, gamepad:** hold D-Pad Left for the game's radial menu and rest on **Hammerheads** for a moment: the orders wheel opens. Push the stick to an order and let go of the D-Pad.
 - **Orders, keyboard:** hold **C**, point with the mouse or press 1 to 6, and let go.
-- Like the game's own menu, the wheel is there whenever the HUD is, so not in the free outside views.
+- You can also tap: then the wheel stays open. Tap again to give the order, or push the stick to it and let go.
+- The wheel works in every view, also over the map. In the outside views D-Pad Left opens it directly.
 - To get drones back, fly fairly straight: under 30° of bank, above 100 m, faster than 85 m/s (about 300 km/h). If you turn hard they back off and wait.
 - Messages on screen tell you who is coming in and how many rearms are left.
 - Settings are in `BepInEx/config/c75.mothership.cfg`: recovery on or off, how many seconds a rearm takes, the key for the wheel, how far drones hunt, the list on the screen.

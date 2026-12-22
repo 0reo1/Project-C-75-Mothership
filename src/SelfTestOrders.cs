@@ -99,6 +99,20 @@ namespace MercatorStealthPods
 
         // ---------- the wheel, and the list ----------
 
+        /// <summary>The text in the middle of the wheel, line by line as the circle breaks it; and whether that is inside a word.</summary>
+        private static string Lines(RadialMenuMain menu, out bool broken, string? instead = null)
+        {
+            var text = Wheel.TextOf ?? (TMPro.TMP_Text)AccessTools.Field(typeof(RadialMenuMain), "selectedActionText").GetValue(menu);
+            string was = text.text;
+            if (instead != null) text.text = instead;
+            text.ForceMeshUpdate();
+            var info = text.textInfo;
+            var lines = Enumerable.Range(0, info.lineCount).Select(l => new string(Enumerable.Range(info.lineInfo[l].firstCharacterIndex, info.lineInfo[l].characterCount).Select(i => info.characterInfo[i].character).ToArray())).ToList();
+            broken = lines.Zip(lines.Skip(1), (x, y) => x.Length > 0 && y.Length > 0 && char.IsLetterOrDigit(x[x.Length - 1]) && char.IsLetterOrDigit(y[0])).Any(b => b);
+            if (instead != null) { text.text = was; text.ForceMeshUpdate(); }
+            return string.Join(" / ", lines.Select(l => l.Trim()));
+        }
+
         private IEnumerator WheelTest(AircraftDefinition def, FactionHQ hq, Airbase? home, HardpointSet[] sets)
         {
             Aircraft a = null!; Flight f = null!;
@@ -133,6 +147,26 @@ namespace MercatorStealthPods
             Line($"  pointing right: {Wheel.Text}");
             if (Wheel.Text != "Escort me") Fail($"pointing at \"Escort me\" shows \"{Wheel.Text}\"");
             yield return Screen("orders wheel by key");
+            // every text it can show: no word may be broken in two by the circle
+            var shown = new List<string>();
+            void Read(string? instead = null) { string s = Lines(menu, out bool broken, instead); shown.Add(s); if (broken) Fail($"the wheel breaks a word: \"{s}\""); }
+            Lines(menu, out bool sees, "HammerheadsHammerheads");
+            if (!sees) Fail("the check for broken words sees none");
+            for (int i = 0; i < 6; i++)
+            {
+                Wheel.TestPoint = new Vector2(Mathf.Sin(i * 60f * Mathf.Deg2Rad), Mathf.Cos(i * 60f * Mathf.Deg2Rad)) * 0.9f;
+                yield return new WaitForSecondsRealtime(0.12f);
+                Read();
+            }
+            int start = f.Pick;
+            do { yield return null; yield return null; Read(); f.PickNext(); } while (f.Pick != start && shown.Count < 40);
+            foreach (string key in new[] { Hammerheads.A2A, Hammerheads.A2G, Hammerheads.Gunfighter, Hammerheads.Strike, Hammerheads.Jammer, Hammerheads.Guardian, Hammerheads.Hunter })
+                foreach (string who in new[] { "", " x8", "8 " }) Read(Wheel.To(who == "8 " ? who + Hammerheads.ShortName(key) : Hammerheads.ShortName(key) + who));
+            Read(Wheel.Entry);
+            if (shown.Any(s => s.StartsWith("ORDERS TO") && s.Split('/').Length != 2) || shown.Last() != "Hammerheads") Fail("a name on the wheel takes more than one line");
+            Line($"  its texts: {string.Join(" | ", shown.Distinct())}; the entry without its smaller letters: {Lines(menu, out _, "Hammerheads")}");
+            Wheel.TestPoint = new Vector2(0.9f, 0.5f);
+            yield return new WaitForSecondsRealtime(0.3f);
             Wheel.TestHold = false;
             yield return new WaitForSecondsRealtime(0.4f);
             Wheel.TestPoint = null;
@@ -153,38 +187,37 @@ namespace MercatorStealthPods
             int homeward = f.Out.Count(d => d.Homeward);
             Line($"  then \"{chosen}\" to {picked}: {homeward} were told");
             if (picked == f.Out.Count || homeward != picked) Fail("the order didn't go to the ones chosen");
-            // out of the game's own menu: rest on our entry
-            var state = AccessTools.Field(typeof(RadialMenuMain), "currentState");
-            var selected = AccessTools.Field(typeof(RadialMenuMain), "selectedAction");
-            menu.OpenMenu();
-            var entries = (List<RadialMenuAction>)AccessTools.Field(typeof(RadialMenuMain), "allowedActionsMain").GetValue(menu);
-            Line("Radial menu: " + string.Join(", ", entries.Select(e => e.DisplayName)));
-            var ours = entries.FirstOrDefault(e => e.DisplayName == "Hammerheads");
-            if (ours == null) { Fail("the radial menu has no entry for the Hammerheads"); yield break; }
-            // (nobody holds the button in a test: the menu's own part of it is stopped, ours runs)
-            for (float end = Time.unscaledTime + 0.25f; Time.unscaledTime < end;) { state.SetValue(menu, RadialMenuMain.RadialMenuType.Main); selected.SetValue(menu, ours); ours.Hover(); yield return new WaitForEndOfFrame(); }
-            yield return Screen("radial menu entry");
-            bool opened = false;
-            for (float end = Time.unscaledTime + 0.5f; Time.unscaledTime < end && !opened;) { state.SetValue(menu, RadialMenuMain.RadialMenuType.Main); selected.SetValue(menu, ours); Wheel.After(menu); opened = Wheel.IsOpen; yield return null; }
-            Line($"  resting on Hammerheads opens the orders: {opened}");
-            if (!opened) Fail("the orders don't open out of the radial menu");
-            menu.CloseMenu();
-            yield return new WaitForSecondsRealtime(0.6f);
-            yield return PadTest(f, menu);
+            yield return WaysTest(a, f, menu, hq);
             Release();
         }
 
-        /// <summary>A gamepad that isn't there: what the game reads from it.</summary>
+        /// <summary>A gamepad, a hat, a mouse that aren't there: what the game reads from them.</summary>
         private static class Pad
         {
-            internal static bool On, Pressed, Held;
-            internal static Vector2 Stick;
-            private static bool Button(string actionName, ref bool __result) { if (!On || actionName != "Radial Menu") return true; __result = Held; return false; }
-            private static bool Timed(string actionName, ref bool __result) { if (!On || actionName != "Radial Menu") return true; (__result, Pressed) = (Pressed, false); return false; }
+            internal static bool Pressed, Held;
+            internal static Vector2 Stick, Mouse;
+            private static Vector2 _step; private static int _when = -1;
+            /// <summary>A push of the hat: down in the next picture only.</summary>
+            internal static void Step(Vector2 way) => (_step, _when) = (way, Time.frameCount + 1);
+            private static bool Button(string actionName, ref bool __result) { if (actionName != "Radial Menu") return actionName != "Weapon Wheel"; __result = Held; return false; }
+            private static bool Timed(string actionName, ref bool __result) { if (actionName != "Radial Menu") return actionName != "Weapon Wheel"; (__result, Pressed) = (Pressed, false); return false; }
             private static bool Axis(string actionName, ref float __result)
             {
-                if (!On || !actionName.StartsWith("Radial Menu")) return true;
-                __result = actionName.EndsWith("Horizontal") ? Stick.x : -Stick.y;
+                switch (actionName)
+                {
+                    case "Radial Menu Horizontal": __result = Stick.x; return false;
+                    case "Radial Menu Vertical": __result = -Stick.y; return false;
+                    case "Pan View": __result = Mouse.x * Time.unscaledDeltaTime * 60f; return false;             // as far as a hand moves it, however long the picture took
+                    case "Tilt View": __result = -Mouse.y * Time.unscaledDeltaTime * 60f; return false;
+                    default: return true;
+                }
+            }
+            private static bool Down(string actionName, ref bool __result) => Push(actionName, 1f, ref __result);
+            private static bool Back(string actionName, ref bool __result) => Push(actionName, -1f, ref __result);
+            private static bool Push(string actionName, float side, ref bool result)
+            {
+                if (actionName != "Radial Menu Horizontal" && actionName != "Radial Menu Vertical") return true;
+                result = Time.frameCount == _when && (actionName.EndsWith("Horizontal") ? _step.x : _step.y) * side > 0.5f;
                 return false;
             }
             internal static void Plug(Harmony harmony)
@@ -193,62 +226,150 @@ namespace MercatorStealthPods
                 harmony.Patch(AccessTools.Method(typeof(Rewired.Player), "GetButton", new[] { typeof(string) }), By(nameof(Button)));
                 harmony.Patch(AccessTools.Method(typeof(Rewired.Player), "GetButtonTimedPressDown", new[] { typeof(string), typeof(float) }), By(nameof(Timed)));
                 harmony.Patch(AccessTools.Method(typeof(Rewired.Player), "GetAxis", new[] { typeof(string) }), By(nameof(Axis)));
+                harmony.Patch(AccessTools.Method(typeof(Rewired.Player), "GetButtonDown", new[] { typeof(string) }), By(nameof(Down)));
+                harmony.Patch(AccessTools.Method(typeof(Rewired.Player), "GetNegativeButtonDown", new[] { typeof(string) }), By(nameof(Back)));
             }
         }
 
-        /// <summary>The orders as with a gamepad: hold the button, push the stick to Hammerheads, rest there, back to the middle, to an order, let go.</summary>
-        private IEnumerator PadTest(Flight f, RadialMenuMain menu)
+        private static readonly List<Order> Given = new List<Order>();
+        private static void Give(Order order) => Given.Add(order);
+
+        /// <summary>Every order, given in every way a player may do it, in the cockpit, from outside and over the map: it has to arrive each time.</summary>
+        private IEnumerator WaysTest(Aircraft a, Flight f, RadialMenuMain menu, FactionHQ hq)
         {
-            if (PlayerSettings.radialControl != 0) { Line($"Gamepad: the radial menu is set to control {PlayerSettings.radialControl} here, not to a stick; not checked."); yield break; }
+            var enemy = FactionRegistry.HQLookup.Values.First(h => h != null && h != hq);
+            GroundVehicle? Truck() => new[] { 0f, 45f, -45f, 90f, -90f, 135f, -135f, 180f }.Select(b => Trucks(a, enemy, 1, out _, b).FirstOrDefault()).FirstOrDefault(t => t != null);
+            var target = Truck();
+            if (target == null) { Fail("no target for the orders"); yield break; }
             var harmony = new Harmony(Plugin.Guid + ".pad");
             Pad.Plug(harmony);
+            harmony.Patch(AccessTools.Method(typeof(Flight), nameof(Flight.Give)), new HarmonyMethod(AccessTools.Method(typeof(SelfTest), nameof(Give))));
+            Wheel.TestNoArrow = true;
+            var cams = SceneSingleton<CameraStateManager>.i;
+            var state = AccessTools.Field(typeof(RadialMenuMain), "currentState");
+            int control = PlayerSettings.radialControl;
+            // as long as that, and at least a few pictures: what nobody could see was never pressed
+            IEnumerator For(float s) { float end = Time.unscaledTime + s; for (int k = 0; k < 3 || Time.unscaledTime < end; k++) yield return null; }
+            Vector2 Way(float angle) => new Vector2(Mathf.Sin(angle * Mathf.Deg2Rad), Mathf.Cos(angle * Mathf.Deg2Rad));
+            float entry = 0f;
+            bool cockpit = true;
+            IEnumerator Opened(float most) { for (float end = Time.unscaledTime + most; Time.unscaledTime < end && !Wheel.IsOpen;) yield return null; }
+
+            IEnumerator Key(int o) { Wheel.TestHold = true; yield return For(0.08f); Wheel.TestPoint = Way(o * 60f) * 0.8f; yield return For(0.5f); Wheel.TestHold = false; yield return For(0.05f); Wheel.TestPoint = null; }
+            IEnumerator KeyTapped(int o) { Wheel.TestHold = true; yield return For(0.08f); Wheel.TestHold = false; yield return For(0.25f); Wheel.TestPoint = Way(o * 60f) * 0.8f; yield return For(0.15f); Wheel.TestHold = true; yield return For(0.05f); Wheel.TestHold = false; Wheel.TestPoint = null; }
+            // hold the button, rest on the entry until the wheel opens; outside it opens straight away
             IEnumerator Into()
             {
-                (Pad.On, Pad.Pressed, Pad.Held, Pad.Stick) = (true, true, true, Vector2.zero);
-                yield return new WaitForSecondsRealtime(0.3f);
-                var entries = (List<RadialMenuAction>)AccessTools.Field(typeof(RadialMenuMain), "allowedActionsMain").GetValue(menu);
-                int at = entries.FindIndex(e => e.DisplayName == "Hammerheads");
-                float angle = at * 360f / entries.Count * Mathf.Deg2Rad;
-                Pad.Stick = new Vector2(Mathf.Sin(angle), Mathf.Cos(angle)) * 0.95f;
-                yield return new WaitForSecondsRealtime(0.15f);
-                string first = Wheel.Text;
-                yield return new WaitForSecondsRealtime(0.5f);
-                Line($"Gamepad: the stick to {angle * Mathf.Rad2Deg:0} degrees: \"{first}\", then the orders {(Wheel.IsOpen ? "open" : "DON'T open")}: {Wheel.Text.Replace('\n', ' ')}");
-                if (first != "Hammerheads" || !Wheel.IsOpen) Fail("the orders don't open with a gamepad");
-                Pad.Stick = Vector2.zero;
-                yield return new WaitForSecondsRealtime(0.2f);
+                (Pad.Pressed, Pad.Held) = (true, true);
+                yield return For(0.08f);
+                if (!cockpit) { yield return Opened(0.5f); yield break; }
+                if (PlayerSettings.radialControl == 0) Pad.Stick = Way(entry) * 0.95f;
+                else if (PlayerSettings.radialControl == 1) Pad.Mouse = Way(entry) * 0.5f;
+                else { Pad.Step(Vector2.up); yield return For(0.06f); Pad.Step(Vector2.left); }
+                yield return Opened(1.2f);
+                Pad.Mouse = Vector2.zero;
             }
-            yield return Into();
-            float hold = 120f * Mathf.Deg2Rad;
-            Pad.Stick = new Vector2(Mathf.Sin(hold), Mathf.Cos(hold)) * 0.95f;
-            yield return new WaitForSecondsRealtime(0.25f);
-            string text = Wheel.Text;
-            Pad.Held = false;
-            yield return new WaitForSecondsRealtime(0.4f);
-            Line($"  then to 120 degrees: \"{text}\"; let go: {f.Out.Count(d => d.Standing == Order.Hold)} of {f.Out.Count} hold, the menu is {(Wheel.IsOpen ? "still OPEN" : "closed")}");
-            if (text != "Hold here" || f.Out.Any(d => d.Standing != Order.Hold) || Wheel.IsOpen) Fail("the order from the gamepad didn't arrive");
-            // one class only: rest on "choose", then the order; and let go of nothing: no order
-            yield return Into();
-            float choose = 300f * Mathf.Deg2Rad, escort = 60f * Mathf.Deg2Rad;
-            Pad.Stick = new Vector2(Mathf.Sin(choose), Mathf.Cos(choose)) * 0.95f;
-            yield return new WaitForSecondsRealtime(1.0f);
+            IEnumerator Stick(int o) { yield return Into(); Pad.Stick = Vector2.zero; yield return For(0.08f); Pad.Stick = Way(o * 60f) * 0.95f; yield return For(0.1f); Pad.Held = false; yield return For(0.05f); Pad.Stick = Vector2.zero; }
+            IEnumerator StickRound(int o)
+            {
+                yield return Into();                                            // never back in the middle: round along the edge
+                if (cockpit) for (int k = 0; k <= 8; k++) { Pad.Stick = Way(entry + Mathf.DeltaAngle(entry, o * 60f) * k / 8f) * 0.95f; yield return null; }
+                Pad.Stick = Way(o * 60f) * 0.95f; yield return For(0.1f); Pad.Held = false; yield return For(0.05f); Pad.Stick = Vector2.zero;
+            }
+            IEnumerator StickFirst(int o) { yield return Into(); Pad.Stick = Vector2.zero; yield return For(0.08f); Pad.Stick = Way(o * 60f) * 0.95f; yield return For(0.1f); Pad.Stick = Vector2.zero; yield return For(0.5f); Pad.Held = false; }
+            IEnumerator Tapped(int o)
+            {
+                (Pad.Pressed, Pad.Held) = (true, true); yield return For(0.06f);
+                if (cockpit) Pad.Stick = Way(entry) * 0.95f;
+                // (nobody lets go of an entry before it is there to be seen)
+                if (cockpit) for (float end = Time.unscaledTime + 1f; Wheel.Text != Wheel.Entry && !Wheel.IsOpen && Time.unscaledTime < end;) yield return null; else yield return Opened(0.5f);
+                Pad.Held = false; yield return For(0.1f); Pad.Stick = Vector2.zero; yield return For(0.1f);
+                Pad.Stick = Way(o * 60f) * 0.95f; yield return For(0.2f); Pad.Stick = Vector2.zero;
+            }
+            IEnumerator Mouse(int o) { yield return Into(); yield return For(0.08f); Pad.Mouse = Way(o * 60f) * 2f; yield return For(0.2f); Pad.Mouse = Vector2.zero; yield return For(0.3f); Pad.Held = false; }
+            var pushes = new[] { new[] { Vector2.up }, new[] { Vector2.right, Vector2.up }, new[] { Vector2.right }, new[] { Vector2.down }, new[] { Vector2.left, Vector2.down } };
+            IEnumerator Hat(int o) { yield return Into(); foreach (var p in pushes[o]) { yield return For(0.06f); Pad.Step(p); } yield return For(0.5f); Pad.Held = false; }
+
+            var orders = new[] { Order.Attack, Order.Escort, Order.Hold, Order.Home, Order.Hunt };
+            // (attacking, they may be through with it, or out of weapons, before anybody looks)
+            bool Took(Drone d, Order o) => o switch { Order.Attack => true, Order.Home => d.Homeward, _ => d.Standing == o && d.Told && !d.Homeward && d.Targets.Count == 0 };
+            int given = 0, came = 0;
+            foreach (string view in new[] { "cockpit", "outside", "map" })
+            {
+                cockpit = view == "cockpit";
+                if (view == "map") { cams.SwitchState(cams.cockpitState); yield return For(0.3f); SceneSingleton<DynamicMap>.i.Maximize(); } else cams.SwitchState(cockpit ? (CameraBaseState)cams.cockpitState : cams.orbitState);
+                yield return For(0.8f);
+                menu.OpenMenu(); menu.CloseMenu();
+                var entries = (List<RadialMenuAction>)AccessTools.Field(typeof(RadialMenuMain), "allowedActionsMain").GetValue(menu);
+                int at = entries.FindIndex(e => e.DisplayName == Wheel.Entry);
+                if (at < 0) { Fail("the radial menu has no entry for the Hammerheads"); yield break; }
+                entry = at * 360f / entries.Count;
+                Line($"Orders in every way, {view}: the game's menu is {(menu.isActiveAndEnabled ? "there" : "switched off")}{(cockpit ? $": {string.Join(", ", entries.Select(e => e.DisplayName))}; ours at {entry:0} degrees" : "")}");
+                if (menu.isActiveAndEnabled != cockpit) Fail($"the game's menu isn't as expected ({view})");
+                if (!cockpit)
+                {
+                    Wheel.TestHold = true; yield return For(0.3f); Wheel.TestPoint = Way(120f) * 0.8f; yield return For(0.4f);
+                    yield return Screen($"orders wheel {view}");
+                    Wheel.TestHold = false; yield return For(0.2f); Wheel.TestPoint = null;
+                }
+                foreach (var (name, mode, way) in new (string, int, System.Func<int, IEnumerator>)[] { ("key held, mouse", control, Key), ("key tapped", control, KeyTapped), ("stick", 0, Stick), ("stick along the edge", 0, StickRound), ("stick let go first", 0, StickFirst), ("tapped, then a flick", 0, Tapped), ("mouse mode", 1, Mouse), ("hat", 2, Hat) })
+                {
+                    PlayerSettings.radialControl = mode;
+                    var missed = new List<string>();
+                    for (int o = 0; o < 5; o++)
+                    {
+                        (Pad.Pressed, Pad.Held, Pad.Stick, Pad.Mouse, Wheel.TestHold, Wheel.TestPoint) = (false, false, Vector2.zero, Vector2.zero, false, null);
+                        if (target == null || target.disabled) target = Truck();     // (they do attack it)
+                        if (target == null) { Fail("no more targets for the orders"); yield break; }
+                        hq.RpcUpdateTrackingInfo(target.persistentID);
+                        a.weaponManager.ClearTargetList(); a.weaponManager.AddTargetList(target);
+                        foreach (var d in f.Out) f.Do(d, orders[o] == Order.Hold ? Order.Escort : Order.Hold, new List<Unit>(), a.GlobalPosition());
+                        float stall = 0f; bool watching = true;
+                        IEnumerator Stalls() { while (watching) { stall = Mathf.Max(stall, Time.unscaledDeltaTime); yield return null; } }
+                        StartCoroutine(Stalls());
+                        Given.Clear();
+                        yield return way(o);
+                        yield return For(0.12f);
+                        watching = false;
+                        given++;
+                        if (o == 1 && name == "stick" && view != "cockpit") yield return Screen($"order given {view}");
+                        if (f.Out.Count > 0 && Given.Count == 1 && Given[0] == orders[o] && f.Out.All(d => Took(d, orders[o])) && !Wheel.IsOpen && (int)state.GetValue(menu) == 0) came++;
+                        else missed.Add($"{orders[o]} (given: {string.Join("+", Given)}; {f.Out.Count(d => Took(d, orders[o]))} of {f.Out.Count}{(Wheel.IsOpen ? ", still open" : "")}{((int)state.GetValue(menu) != 0 ? ", the game's menu is open" : "")}, longest picture {stall * 1000f:0} ms)");
+                        for (float end = Time.unscaledTime + 9f; Wheel.IsOpen && Time.unscaledTime < end;) yield return null;
+                    }
+                    Line($"  {name}: {(missed.Count == 0 ? "all five arrive" : "MISSED " + string.Join(", ", missed))}");
+                }
+                if (view == "map") SceneSingleton<DynamicMap>.i.Minimize();
+            }
+            PlayerSettings.radialControl = 0;
+            // nothing chosen: nothing ordered; and the button pressed again over the open wheel must not open the game's own menu
+            cockpit = true;
+            cams.SwitchState(cams.cockpitState);
+            yield return For(0.8f);
+            foreach (var d in f.Out) f.Do(d, Order.Escort, new List<Unit>(), a.GlobalPosition());
+            yield return Into(); Pad.Stick = Vector2.zero; yield return For(0.7f); Pad.Held = false; yield return For(0.2f);
+            bool harmless = f.Out.All(d => d.Standing == Order.Escort && !d.Homeward) && !Wheel.IsOpen;
+            Wheel.TestHold = true; yield return For(0.08f); Wheel.TestHold = false; yield return For(0.1f);
+            bool stays = Wheel.IsOpen;
+            (Pad.Pressed, Pad.Held) = (true, true); yield return For(0.4f);
+            bool shut = (int)state.GetValue(menu) == 0;
+            Pad.Held = false; yield return For(0.2f);
+            // a class, then the order for it
+            for (float end = Time.unscaledTime + 9f; Wheel.IsOpen && Time.unscaledTime < end;) yield return null;
+            yield return Into(); Pad.Stick = Vector2.zero; yield return For(0.08f); Pad.Stick = Way(300f) * 0.95f; yield return For(1.0f);
             string who = Wheel.Text.Replace('\n', ' ');
             int picked = f.Out.Count(f.Picked);
-            Pad.Stick = Vector2.zero;
-            yield return new WaitForSecondsRealtime(0.15f);
-            Pad.Stick = new Vector2(Mathf.Sin(escort), Mathf.Cos(escort)) * 0.95f;
-            yield return new WaitForSecondsRealtime(0.25f);
-            Pad.Held = false;
-            yield return new WaitForSecondsRealtime(0.4f);
-            int told = f.Out.Count(d => d.Standing == Order.Escort);
-            Line($"  resting on choose: {who}; then escort: {told} of {f.Out.Count} told");
-            if (picked == f.Out.Count || told != picked) Fail("choosing with the gamepad doesn't work");
-            yield return Into();
-            Pad.Held = false;
-            yield return new WaitForSecondsRealtime(0.4f);
-            if (Wheel.IsOpen || f.Out.Count(d => d.Standing == Order.Escort) != told) Fail("letting go in the middle wasn't harmless");
-            Pad.On = false;
+            Pad.Held = false; yield return For(0.1f); Pad.Stick = Vector2.zero; yield return For(0.15f);                          // let go on it: it stays open for the order
+            Pad.Stick = Way(120f) * 0.95f; yield return For(0.2f); Pad.Stick = Vector2.zero; yield return For(0.2f);
+            int told = f.Out.Count(d => d.Standing == Order.Hold);
+            Line($"  nothing chosen, nothing ordered: {harmless}; tapped it stays open: {stays}, with the game's menu shut: {shut}; {who}, then hold: {told} of {f.Out.Count} told");
+            if (!harmless || !stays || !shut || picked == f.Out.Count || told != picked) Fail("the wheel doesn't do what it should with nothing, or with some chosen");
+            Line($"  {came} of {given} orders arrived");
+            if (came != given) Fail($"{given - came} of {given} orders from the wheel didn't arrive");
             harmony.UnpatchSelf();
+            PlayerSettings.radialControl = control;
+            Wheel.TestNoArrow = false;
+            if (target != null) Destroy(target.gameObject);
         }
 
         // ---------- beside the Mercator, and on the circle ----------
@@ -414,9 +535,9 @@ namespace MercatorStealthPods
         // ---------- launched at targets ----------
 
         /// <summary>Trucks of the enemy's, some 9 km ahead, at least 250 m apart.</summary>
-        private static List<GroundVehicle> Trucks(Aircraft a, FactionHQ enemy, int count, out VehicleDefinition kind)
+        private static List<GroundVehicle> Trucks(Aircraft a, FactionHQ enemy, int count, out VehicleDefinition kind, float bearing = 0f)
         {
-            Vector3 ahead = Vector3.ProjectOnPlane(a.transform.forward, Vector3.up).normalized, right = Vector3.Cross(Vector3.up, ahead);
+            Vector3 ahead = Quaternion.Euler(0f, bearing, 0f) * Vector3.ProjectOnPlane(a.transform.forward, Vector3.up).normalized, right = Vector3.Cross(Vector3.up, ahead);
             kind = Encyclopedia.i.vehicles.Where(v => v != null && v.unitPrefab != null && v.unitPrefab.GetComponent<GroundVehicle>() != null && v.roleIdentity.antiAir < 0.1f).OrderBy(v => v.armorTier).First();
             var units = new List<GroundVehicle>();
             for (int ring = 0; ring < 80 && units.Count < count; ring++)

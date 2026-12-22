@@ -1,5 +1,6 @@
-# Pushing a tag such as v1.1.0 publishes a release with the text in .github/release-notes.md and two downloads: the zip with
-# everything in it (tools/pack.py), and the DLL alone for NOMM. Their names never change: the README links straight to them.
+# Pushing a tag such as v1.1.0 publishes a release with two downloads: the zip with everything in it (tools/pack.py), and the DLL
+# alone for NOMM. Their names never change: the README links straight to them. What the release says is new is that version's part
+# of CHANGELOG.md, set into .github/release-notes.md; without it nothing is published.
 name: Release
 on:
   push:
@@ -11,11 +12,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Is the tag the mod's version?
-        run: grep -q "Version = \"${GITHUB_REF_NAME#v}\"" src/Plugin.cs
+      - name: Is the tag the mod's version, and does the changelog have it?
+        run: python3 tools/changelog.py check "$GITHUB_REF_NAME"
       - name: Pack
-        run: python3 tools/pack.py pack
+        run: python3 tools/pack.py pack && python3 tools/changelog.py notes "$GITHUB_REF_NAME" > notes.md
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" pack/C-75-Mothership.zip dist/MercatorStealthPods.dll --title "C-75 Mothership $GITHUB_REF_NAME" --notes-file .github/release-notes.md --verify-tag
+        run: gh release create "$GITHUB_REF_NAME" pack/C-75-Mothership.zip dist/MercatorStealthPods.dll --title "C-75 Mothership $GITHUB_REF_NAME" --notes-file notes.md --verify-tag

@@ -78,12 +78,20 @@ namespace MercatorStealthPods
         public override void FixedUpdateState(Pilot pilot)
         {
             if (aircraft == null || aircraft.disabled) return;
-            if (_deck == null || !_deck.Flying || !_deck.Bays.Exists(b => b.Usable)) { ToBase(); return; }
+            bool there = _deck != null && _deck.Mother != null && !_deck.Mother.disabled && _deck.Bays.Exists(b => b.Usable);
+            if (Guided && there) { Guide(); return; }                           // (from under one that gets too low or too slow it is led out first)
+            if (!there || !_deck!.Flying) { Leave(); return; }
             _queued = _deck.Waiting(this) ? _queued + Time.fixedDeltaTime : 0f;
-            if (_queued > 400f) { ToBase(); return; }
-            if (Guided) { Guide(); return; }
+            if (_queued > 400f) { Leave(); return; }
             if (missileWarningSystem != null && missileWarningSystem.knownMissiles.Count > 0 && aircraft.radarAlt > 30f && pilot.AICombatState != null) { pilot.SwitchState(pilot.AICombatState); return; }
             Join();
+        }
+
+        /// <summary>The Mercator can't take it now: it waits beside it until it can. To a base only if it never will.</summary>
+        private void Leave()
+        {
+            if (Flight.Find(aircraft, out var flight, out var drone) && flight.Mother != null && !flight.Mother.disabled && Deck.Never(aircraft, flight.Mother) == null) pilot.SwitchState(new EscortPilot(flight, drone));
+            else ToBase();
         }
 
         private void ToBase()

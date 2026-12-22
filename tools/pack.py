@@ -51,6 +51,7 @@ def main():
                 z.writestr(item.filename, bepinex.read(item))
         z.writestr("BepInEx/LICENSES.txt", windows(text("tools/bepinex_licences.txt")))
         z.write(os.path.join(here, "dist", "MercatorStealthPods.dll"), MOD + "MercatorStealthPods.dll")
+        z.writestr(MOD + "CHANGELOG.txt", windows(text("CHANGELOG.md")))
         z.writestr(MOD + "LICENSE.txt", windows(text("LICENSE")))
         z.writestr(MOD + "NOTICE.txt", windows("\n".join(notice) + "\n"))
     print(f"{out}: version {version}, {os.path.getsize(out) / 1e6:.1f} MB")

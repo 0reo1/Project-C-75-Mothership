@@ -189,6 +189,9 @@ namespace MercatorStealthPods
             if (Part("wheel")) yield return WheelTest(def, hq, home, sets);
             if (Part("escort")) yield return EscortTest(def, hq, home, sets);
             if (Part("orders")) yield return OrdersTest(def, hq, home, sets);
+            if (Part("obey")) yield return ObeyTest(def, hq, home, sets);
+            if (Part("obeyhome")) yield return ObeyHomeTest(def, hq, home, sets);
+            if (Part("focus")) yield return FocusTest(def, hq, home, sets);
             if (Part("aimed")) yield return AimedTest(def, hq, home, sets);
             if (Part("shield")) yield return ShieldTest(def, hq, home, sets);
             if (Part("radar")) yield return RadarTest(def, hq, home, sets);
