@@ -1,0 +1,7 @@
+bin/
+obj/
+__pycache__/
+*.pyc
+.vs/
+# from the game's own model: not ours to share
+tools/drone_back.npz
