@@ -105,7 +105,10 @@ namespace MercatorStealthPods
         // on the skin, in the drone's frame, and which way is out: the skin's own slope there. Under the nose, ahead of its wheel; and on the
         // back over the intake, high enough to see past the fins. From there on out they clear the drone all round
         private static readonly Vector3 LowerAt = new Vector3(0f, -0.4525f, 3.15f), LowerOut = new Vector3(0f, -0.989f, 0.148f), UpperAt = new Vector3(0f, 0.537f, 0.95f), UpperOut = new Vector3(0f, 0.9988f, 0.05f);
-        private const float Sunk = 0f, Travel = 0.41f, Seconds = 1.1f, After = 2.2f;
+        // how deep its pivot is under the skin when it is out, how deep when it is in. (The foot begins 2 cm out from the pivot, and the skin is not
+        // quite flat: with less than 2.6 cm there is a gap somewhere round it, with less than 6 cm the foot's bevel shows. But under the upper one is the
+        // roof of the intake: with more than 4.5 cm its foot comes through that)
+        private const float LowerSunk = 0.06f, UpperSunk = 0.045f, Stowed = 0.41f, Seconds = 1.1f, After = 2.2f;
         private static readonly int All = ~(int)PhysicsLayers.ExclusionZonesMask;
         /// <summary>Every one there is, by its turret: the game asks about each of its own turrets too, often.</summary>
         internal static readonly Dictionary<Turret, LaserBall> Of = new Dictionary<Turret, LaserBall>();
@@ -125,6 +128,7 @@ namespace MercatorStealthPods
         private Renderer _beam = null!;
         private Transform _pivot = null!;
         private GrabPoint? _grab;
+        private UnitPart? _nose;
         private float _since, _look;
         private bool _seen = true;
 
@@ -146,6 +150,7 @@ namespace MercatorStealthPods
                 Laser.info = GuardLaser.Upper;
                 foreach (var s in turret.GetWeaponStations()) s.WeaponInfo = GuardLaser.Upper;
             }
+            else _nose = Craft.partLookup.FirstOrDefault(p => p != null && p.name == "nose");
             var root = Craft.transform;
             _pivot.rotation = root.rotation * Quaternion.LookRotation(Top ? UpperOut : LowerOut, Vector3.forward);
             Pose();
@@ -156,7 +161,7 @@ namespace MercatorStealthPods
         {
             Vector3 at = Top ? UpperAt : LowerAt, way = Top ? UpperOut : LowerOut;
             // from the skin inwards by as much as it isn't out yet
-            _pivot.position = Craft.transform.TransformPoint(at - way * (Sunk + Travel * (1f - Mathf.SmoothStep(0f, 1f, Out))));
+            _pivot.position = Craft.transform.TransformPoint(at - way * Mathf.Lerp(Stowed, Top ? UpperSunk : LowerSunk, Mathf.SmoothStep(0f, 1f, Out)));
             if (_seen == Out > 0f) return;
             _seen = Out > 0f;
             foreach (var r in _pivot.GetComponentsInChildren<MeshRenderer>(true)) if (r != _beam) r.enabled = _seen;
@@ -164,7 +169,10 @@ namespace MercatorStealthPods
 
         private void Update()
         {
-            if (Craft == null || Craft.disabled) return;
+            if (Craft == null) return;
+            // the lower one hangs from the bay: with the nose shot off, it would be left in the air
+            if (_nose is object && (_nose == null || _nose.IsDetached())) { if (Out > 0f) { Out = 0f; Pose(); } return; }
+            if (Craft.disabled) return;
             if (_grab == null && Time.time > _look) { _look = Time.time + 0.5f; _grab = Craft.GetComponentInChildren<GrabPoint>(true); }
             bool out_ = Time.timeSinceLevelLoad - _since > After && Craft.gearState == LandingGear.GearState.LockedRetracted && (_grab == null || _grab.Up <= 0f);
             float to = out_ ? 1f : 0f;

@@ -53,6 +53,9 @@ namespace MercatorStealthPods
 
         internal Phase Now { get; private set; }
         internal bool Out => Now != Phase.Stowed;
+        /// <summary>A drone is in the bay, or hangs in the clamp; and that one's wings are on the move.</summary>
+        internal bool Aboard => _unit != null && _unit.gameObject.activeSelf;
+        internal bool Folding => Now == Phase.Carrying && _t > SettleTime && _t < SettleTime + FoldTime + 0.15f;
         /// <summary>Down, or within the last bit to the drone: one may come up under it.</summary>
         internal bool Ready => (Now == Phase.Lowering || Now == Phase.Down || Now == Phase.Closing) && _depth >= Wait - 0.02f;
         /// <summary>The jaws are shut on the bar.</summary>
@@ -96,6 +99,7 @@ namespace MercatorStealthPods
             transform.localRotation = Quaternion.identity;
             _grab = GrabPoint.Fit(unit.transform, Vector3.up * unit.definition.spawnOffset.y);
             Pose(GripAt(0f), Quaternion.identity);
+            BaySound.Fit(this, hardpoint);
         }
 
         /// <summary>Where the drone's origin is to be when the clamp takes it, and its attitude, in the world.</summary>
@@ -168,7 +172,7 @@ namespace MercatorStealthPods
         private void Update()
         {
             if (_unit == null || _hardpoint == null) { Destroy(gameObject); return; }
-            bool aboard = _unit.gameObject.activeSelf;
+            bool aboard = Aboard;
             if (Now == Phase.Stowed)
             {
                 if (Work(aboard ? 1f : 0f)) Pose(GripAt(0f), Quaternion.identity);                   // open again once the drone is locked in, so its mast can lie down

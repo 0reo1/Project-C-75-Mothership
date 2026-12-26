@@ -6,6 +6,77 @@ The middle number of a version goes up when something new comes in, the last one
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
+**The big carrier update.** Send your drones out again as something else, keep them flying by themselves, lead them on the map, and meet other motherships.
+
+### Added
+
+- **Another class for a drone while it is rearmed:** rest on *Come home* for a second and the wheel shows all the classes. Pick one, and the drones come home and go out again as that. It works for all of them, one class or a single drone, also for those that are being rearmed already. A dearer class costs the difference, a cheaper one gives it back. If you only let go, it is *Come home* as before.
+- **Non-stop orders:** rest on *Attack my target*, *Escort me*, *Hold here* or *Hunt freely* for a moment longer and it says *non-stop*. The drones then come home by themselves when they are out of weapons or low on fuel, are rearmed, and go out again with the same order. A drone that has nothing left when you give the order is rearmed first. A new order or *Come home* ends it, also for those that stand ready aboard. The list marks them with a star.
+- **Launch all:** a new entry on the left of the orders wheel (key 7) launches every drone that stands ready, one every three seconds. Before, you had to go through the weapon list and fire each one. With targets selected they go for those. Those still waiting are on the list, and an order reaches them: *Come home* keeps them aboard. The six other orders are where they were.
+- **What keeps your drones from coming aboard, with the figure:** "Hammerheads 2, 3 can't come aboard: level your wings (bank 41°)". The list on the screen only said *FLY LEVEL*, and said nothing if you pulled too hard. Now it is a message too, also in the outside views.
+- **Guardians launch by themselves** when a missile is on its way to you, up to two of them (setting `GuardiansLaunch`).
+- **Orders on the map:** your drones are on the open map with number and class, what they are after and where they hold. Click a drone, or several, to pick them for the next order. With the wheel open over the map, *Hold here* becomes *Hold there* and *Hunt freely* becomes *Hunt there*: at the place under the cursor.
+- **Six new classes:**
+  - **Ship Killer:** four AGM-59, a slimmer AGM-99, that skim the waves from up to 40 km. Those sent at the same ship fire together, so that it can't shoot them down one by one.
+  - **Swarm:** twelve GS25 submunitions that each steer to a vehicle of their own. For columns and camps.
+  - **Hive:** twelve Wasps, small jet drones that look like little Hammerheads, for one flight each. Six pierce armour, six explode. They find their own targets, share them out, and take the next one if theirs is gone. Send a Hive somewhere with *Hunt there*, and they search the place themselves, also where nobody has seen anything yet.
+  - **Scout:** flies far ahead of you, sees further than the others, and sends its four Eyeball scout missiles on in front. What it finds, everybody on your side can see. With *Attack my target* it sends one Eyeball there to look.
+  - **Interceptor:** four AAM-32, a slimmer AAM-36, for aircraft up to 55 km away.
+  - **Decoy:** flies ahead of you and draws the first missiles. From 4 km away from you on it looks like a Mercator to radars and from afar; near you, or near another Decoy in disguise, it is an ordinary Hammerhead.
+- **Motherships flown by the computer,** friend and enemy: their C-75s carry pods, stay back, and send their Hammerheads out and take them back as you do. Fly at one, and it turns away and sends its fighters after you (setting `ComputerCarriers`).
+- **A mission of its own,** *C-75 Mothership*, in the game's list of missions: you start in the air with a full Mercator, and there is something for every class to do.
+- **Hammerheads wear your livery,** as the pods do (setting `DronesWearLivery`).
+- **Numbers and class signs on the drones:** each has the number it has on your list, on its fins and wings, and the sign its class has on the orders wheel, on its wings and nose. Dark on light paint, light on dark. One that goes out again as another class gets that one's sign (setting `DroneMarkings`).
+- **The drones aboard are numbered before they go,** group after group. Before, a drone got its number when it was launched, so it depended on which one you let go first.
+- The list on the screen counts kills, for each drone and for all of them, and shows the drones being rearmed, the seconds left, and the class they will be.
+- **You are told when a drone is lost,** with its number, its class and who got it, and it stays on the list as *LOST* for a few seconds. Before, it was simply gone from the list.
+- **The list and the messages over the map, and the messages in the outside views.** The game hides its HUD there, and they went with it.
+- **The loadout menu shows what each class can do:** the range and strength of its weapons, and its price. Before, it said "Gun" for all of them. The orders wheel shows the price, too, when you choose another class.
+- **More to hear and see around the pods:** they break away with a bang and come apart with a crack, raise dust where they hit the ground, and splash into the sea. The engine of a drone in the clamp runs down instead of stopping dead, and one that was hit still shows it until it has been made ready.
+- **Cinematic graphics** for your own pictures and films: the game drawn better than its own menu allows, and more slowly. All of it up to half as large again, with the sharpest shadows, finer clouds, and every shape at its best however far away. Switched in the settings (`CinematicGraphics`), or with a key of your choice while you play (`CinematicKey`). Your graphics settings stay as they are.
+- **You can hear the bays at work:** the doors, the arm's motor, the jaws shutting on a drone, its wings folding, and the thud when it is locked in. From outside and in the cockpit.
+
+### Changed
+
+- **Your drones' kills are yours:** they earn you points, money and rank as if you had fired yourself, also the missiles your Guardians shoot down. Before, your side got its share and you got nothing.
+- **Landing doesn't cost you your drones any more.** A base makes those that are aboard ready at once, as part of what they had already cost; before, it charged the full price for every one that was being rearmed. What it can't put into a bay from the hold it takes back and pays for, and so it does for drones that land at a base themselves. Handing your Mercator back pays for all that are aboard.
+- **Shot down, and up again in another Mercator?** The drones that survived the first one are on your list again as soon as you are in the air, and follow your orders.
+- Stand at a base for longer than a minute and a half, and drones that wait to come aboard land there, too. Before, they circled until they were almost out of fuel.
+- Messages say which drone they are about, and several at once come as one: "Hammerheads 1, 2, 5 returning".
+- *Come home* and *non-stop* tell you if there aren't enough reloads left, or not enough money for the new class.
+- The list and the messages use the units you have set in the game, and the list has more room for the names of targets.
+- **The list on the screen fits the game's new HUD:** the same light green, the same sharp, glowing letters, no dark box behind it, and as large as you have set the texts of the HUD. Before, it looked like the old one.
+- **Radar Hunters** sent at the same SAM site fire together, too, and from nearer by. One by one, or from the end of their range, it shot their missiles down.
+- **Drones no longer take the place of other aircraft.** The game allows each side only so many computer-flown aircraft at a time, usually six, and counted your drones among them: with six out, your side sent up hardly anybody else. Now they don't count, on either side. Only the drones of a side's third computer mothership still do, so that the sky doesn't fill up with those.
+- A drone keeps its number and its class when it comes home, whichever bay or pod it lands in. Before, it took on the class of that bay.
+
+### Fixed
+
+- **An order that came to nothing went to everybody the next time.** If you had chosen some of your drones and the wheel said "select a target first", the choice was gone, and the next order went to all of them. Now the choice stays until an order has gone out. And an order for a drone that has just been lost doesn't go to the others.
+- **In multiplayer, guests never got the drones' reports** ("out of weapons", "target not found" and so on), and on a dedicated server nobody did.
+- **Gunfighters now and then shot their own nose off.** Their cannon sat so far back under the belly that what they fired at something a little above them went into the drone itself, and ten shells were enough to lose it. Now the cannon are under the front of the nose, clear of it wherever they aim, and you can see their barrels. The bay doors stay shut while they fire.
+- **The Guardian's two lasers hung in the air** a finger's breadth off the drone, below its nose and above its back. Now they sit in its skin. And the lower one is no longer left behind in the air when the nose it sat on is shot off.
+- Loaded pods stopped shells and lasers without a scratch, and shielded the wing. Now what hits a pod goes on into the wing it hangs on.
+- The Strike's two glide bombs stuck out through its shut bay doors. Now they are inside.
+- The arms in the drop bays hung in the middle of the air. Now three bars across the bay hold them, bolted to its frame; in the pods, the hinge is fixed to the roof.
+- The outer pylons were open on top, where they stand out ahead of the wing, and the pylons came through the ceiling inside the pods.
+- Drones now and then ran into each other: right after you had launched them all, on their way home together, or at the same target. If you were gathering speed as you launched them, the next one could fall onto the one before. Now they look out for one another, for those of other motherships on your side, and for the Mercators, and give way in time. After a launch the first ones fly straight on until the last one is clear.
+- Very rarely, about once in several hundred launches, a drone broke up by itself a moment after it had left its bay or pod, and was gone for good. The game moves its whole world back to the middle every kilometre or so, and it went wrong when that happened in the very moment it was giving the drone its full flight model. Now the world waits those few hundredths of a second.
+- Once in a while a drone was given up in the middle of the air, whole and with nobody near: in a hard turn its nose had gone right round, and the game's pilots bail out then. Now it turns back into the wind and goes on with what it was at.
+- Drones that got slow in a hard turn low over the ground lost more and more speed, until they fell out of the turn and hit the ground. Now they turn wide while they are slow and low, until they have their speed back.
+- After a hard pull at low speed, a drone's nose could whip far down and up again, and near the ground it crashed: the game's flight computer stops damping a nose that turns that fast. For the drones it goes on damping.
+- The ground guard could miss a narrow building on a hill, such as a radar station, and the drone flew into it.
+- Drones on their way home followed a Mercator that had been shot down, or that dived hard, almost to the ground, and could hit something there. Now they never go down faster than they can still level off.
+- Drones with glide bombs (*Strike*) that had come too close to their target circled right above it and never dropped the rest. Now they fly out and come in again.
+- If you pushed the nose down right after a launch, the drone could come up into your wing and take an engine off. Now it goes well below you first and only then turns away.
+- Drones that were down low, as after an attack on the ground, didn't come up to you if you flew higher than about 3 km: told to come home or to escort you, they followed the ground underneath you, for minutes or for good. Now they climb to you first.
+- Drones on their way home that were far ahead of you, or far out to the side, slowed down and waited for you to catch up, for minutes if you were circling. Now they fly to meet you.
+- The higher you flew, the less on the ground was near enough for drones told to hold or to escort you: the distance was measured through the air. Now it is measured on the map.
+- Drones that came to you from far off arrived too fast, shot past you by two or three kilometres and had to fall back. Now they slow down in time.
+- When every other place aboard was taken, the drone the arm was already down for was told that there is no place left. Now that place counts as its own.
+
 ## [1.1.1] - 2026-12-22
 
 **Orders that are followed.** Hammerheads now do what you tell them, every time, and the orders wheel answers however you play.
@@ -79,7 +150,8 @@ The middle number of a version goes up when something new comes in, the last one
 - Drones steer clear of the Mercator after launch.
 - Settings: `Enabled` (recovery), `ReloadSeconds`.
 
-[Unreleased]: https://github.com/0reo1/Project-C-75-Mothership/compare/v1.1.1...main
+[Unreleased]: https://github.com/0reo1/Project-C-75-Mothership/compare/v1.2.0...main
+[1.2.0]: https://github.com/0reo1/Project-C-75-Mothership/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/0reo1/Project-C-75-Mothership/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/0reo1/Project-C-75-Mothership/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/0reo1/Project-C-75-Mothership/releases/tag/v1.0.0

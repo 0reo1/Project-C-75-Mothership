@@ -38,7 +38,7 @@ namespace MercatorStealthPods
         /// <summary>The drone's own origin in the pod's frame (metres).</summary>
         private static readonly Vector3 Drone = new Vector3(0f, -1.82f, 0.094f);
         // the pylon, in the pod's frame: from inside the wing down into the pod's roof
-        private const float PylonTop = 0.86f, PylonBottom = -0.15f, PylonFront = 2.2f, PylonBack = -1.9f, PylonWidth = 0.5f;
+        private const float PylonTop = 0.86f, PylonBottom = -0.10f, PylonFront = 2.2f, PylonBack = -1.9f, PylonWidth = 0.5f;
 
         private const float PodMass = 820f, PodDrag = 0.45f, PodRcs = 0.005f, PodCost = 0.5f;
         private const float PylonMass = 120f, PylonDrag = 0.08f, PylonRcs = 0.001f;           // what stays
@@ -48,6 +48,13 @@ namespace MercatorStealthPods
         /// <summary>The arrestor arm of a drop bay, and of a pod (RecoveryArm.cs).</summary>
         internal static GameObject? Arm, PodArm;
 
+        /// <summary>What the pods can do without: should an update of the game have moved something there, only that is missing.</summary>
+        internal static void Besides(string what, Action add)
+        {
+            try { add(); }
+            catch (Exception e) { Plugin.Log.LogWarning($"Without {what}: they don't fit this version of the game: {e}"); }
+        }
+
         internal static void Add(AircraftDefinition mercator)
         {
             var prefab = mercator.unitPrefab;
@@ -55,6 +62,7 @@ namespace MercatorStealthPods
             _shelf.SetActive(false);
             UnityEngine.Object.DontDestroyOnLoad(_shelf);
             Model.Load(prefab);
+            Besides("the bays' sounds", () => Recordings.Find(prefab));
             Arm = RecoveryArm.Make(_shelf.transform, pod: false);
             PodArm = RecoveryArm.Make(_shelf.transform, pod: true);
             var weapons = prefab.GetComponentInChildren<WeaponManager>(true);
@@ -80,6 +88,7 @@ namespace MercatorStealthPods
             weapons.hardpointSets = weapons.hardpointSets.Concat(stations).ToArray();
             Pad(mercator.aircraftParameters?.DefaultPlayerLoadout, weapons.hardpointSets.Length);
             foreach (var s in mercator.aircraftParameters?.StandardLoadouts ?? new StandardLoadout[0]) Pad(s?.loadout, weapons.hardpointSets.Length);
+            Besides("the computer's motherships", () => CarrierPilot.Loadouts(mercator, weapons.hardpointSets));
             Plugin.Log.LogInfo($"C-75 Mercator: \"{TipSets}\" and \"{InnerSets}\" added ({string.Join(", ", Mounts.Select(m => m.mountName))}); {pylonNote}");
         }
 
@@ -151,7 +160,7 @@ namespace MercatorStealthPods
             Set(unit, "angle", Vector3.zero);
             Set(unit, "railDelay", RailDelay);
             Set(unit, "railLength", RailLength);
-            // what is shot at is the drone in the pod (it takes damage as a carried drone does); gone with it
+            // what is shot at is the drone in the pod; gone with it (what the shots do: PodHitPatch)
             var box = unit.gameObject.AddComponent<BoxCollider>();
             box.center = unit.transform.InverseTransformPoint(root.transform.TransformPoint(new Vector3(0f, -1.25f, 0f)));
             box.size = new Vector3(3.1f, 2.4f, 10.8f);

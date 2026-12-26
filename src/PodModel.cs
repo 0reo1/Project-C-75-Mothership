@@ -1,6 +1,6 @@
 // The stealth pod: this mod's own model, src/pod.bin, written by tools/pod_model.py (which has the format), drawn round the folded
 // Hammerhead. Everything on it is the game's: the paint is the Mercator's skin (PodPaint.cs puts the livery on), the inside is
-// the structure the Mercator's own bays are lined with, the doors are the game's bay doors with the Mercator's sounds.
+// the structure the Mercator's own bays are lined with, the doors are the game's bay doors (heard through BaySound.cs).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -36,16 +36,6 @@ namespace MercatorStealthPods
             var inside = seen ? materials.FirstOrDefault(m => m.name.StartsWith("aircraft_structure")) ?? throw new InvalidOperationException("the Mercator's bay lining wasn't found") : null;
             var pod = new GameObject("Stealth pod") { layer = PhysicsLayers.CockpitAndExternal };
             pod.transform.SetParent(parent, false);
-
-            var like = mercator.GetComponentsInChildren<BayDoor>(true).FirstOrDefault(d => Field<AudioClip>(d, "openStartSound") != null && Field<AudioSource>(d, "doorAudioSource") != null);
-            AudioSource? sound = null;
-            if (like != null)
-            {
-                var from = Field<AudioSource>(like, "doorAudioSource")!;
-                sound = pod.AddComponent<AudioSource>();
-                (sound.playOnAwake, sound.loop, sound.outputAudioMixerGroup, sound.volume, sound.pitch, sound.spatialBlend) = (false, false, from.outputAudioMixerGroup, from.volume * 0.8f, 1.15f, from.spatialBlend);
-                (sound.minDistance, sound.maxDistance, sound.rolloffMode, sound.dopplerLevel, sound.spread) = (from.minDistance, from.maxDistance, from.rolloffMode, from.dopplerLevel, from.spread);
-            }
 
             using var stream = typeof(PodModel).Assembly.GetManifestResourceStream("pod.bin") ?? throw new InvalidOperationException("the pod's model isn't in the plugin");
             using var r = new BinaryReader(stream);
@@ -83,15 +73,10 @@ namespace MercatorStealthPods
                 Set(d, "hingeAngle", at.x < 0f ? -90f : 90f);
                 Set(d, "openSpeed", open);
                 Set(d, "closeSpeed", close);
-                if (sound == null) continue;
-                Set(d, "doorAudioSource", sound);
-                Set(d, "openStartSound", Field<AudioClip>(like!, "openStartSound")!);
-                Set(d, "closeStartSound", Field<AudioClip>(like!, "closeStartSound") ?? Field<AudioClip>(like!, "openStartSound")!);
             }
             return pod;
         }
 
-        private static T? Field<T>(BayDoor d, string name) where T : class => AccessTools.Field(typeof(BayDoor), name).GetValue(d) as T;
         private static void Set(BayDoor d, string name, object value) => AccessTools.Field(typeof(BayDoor), name).SetValue(d, value);
     }
 }

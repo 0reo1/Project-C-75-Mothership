@@ -37,6 +37,7 @@ namespace MercatorStealthPods
         /// <summary>The pod has been let go.</summary>
         internal bool Gone { get; private set; }
         internal float GoneAt => _goneAt;
+        internal UnitPart? On => _hardpoint != null && _hardpoint.part != null && _hardpoint.part.parentUnit != null ? _hardpoint.part : null;
 
         internal void Attach(Aircraft aircraft, Hardpoint hardpoint)
         {
@@ -80,11 +81,13 @@ namespace MercatorStealthPods
             return v.z < 30f ? 5f : Mathf.Clamp(Mathf.Atan2(-v.y, v.z) * Mathf.Rad2Deg + 3f, 2f, 14f);
         }
 
-        internal void LetGo()
+        /// <summary>(Quiet: it went long ago, before this player came.)</summary>
+        internal void LetGo(bool quiet = false)
         {
             if (Gone || _hardpoint == null || _hardpoint.part == null) return;
             Gone = true;
             var rb = _hardpoint.part.rb;
+            if (!quiet) BaySound.Once(gameObject, _hardpoint, "pod", 0.9f, 1f);
             var pieces = Instantiate(Debris, transform.position, transform.rotation, Datum.origin);
             pieces.SetActive(true);
             var debris = pieces.GetComponent<PodDebris>();
@@ -120,11 +123,46 @@ namespace MercatorStealthPods
         private void OnDestroy() { if (Gone) PutBack(); }
     }
 
+    /// <summary>The game's carried drones shrug off everything: a loaded pod would be a shield for the wing. So what goes into a pod goes on into the wing it hangs on. (Not a
+    /// blast: that reaches the wing by itself, and would count once more for every pod.)</summary>
+    [HarmonyPatch(typeof(MountedUnit), nameof(MountedUnit.TakeDamage))]
+    internal static class PodHitPatch
+    {
+        private static bool Prefix(MountedUnit __instance, float pierceDamage, float fireDamage, PersistentID dealerID)
+        {
+            var pod = __instance.GetComponentInParent<PodRelease>();
+            if (pod == null || !(pod.On is UnitPart part)) return true;
+            part.TakeDamage(pierceDamage, 0f, 0f, fireDamage, 0f, dealerID);
+            return false;
+        }
+    }
+
+    /// <summary>One piece of it: where it comes down there is dust and a thud, or a splash.</summary>
+    internal sealed class PodPiece : MonoBehaviour
+    {
+        private bool _down;
+        private void OnCollisionEnter(Collision c)
+        {
+            if (_down || c.contactCount == 0) return;
+            _down = true;
+            BaySound.Once(gameObject, null, "lands", 0.9f, 1f);
+            var m = SceneSingleton<ParticleEffectManager>.i;
+            if (m == null || GameManager.IsHeadless) return;
+            var v = c.relativeVelocity;
+            m.EmitParticles(m.GetSystemID("ContactDust"), 10, c.GetContact(0).point.ToGlobalPosition(), new Vector3(v.x, 0f, v.z) * 0.1f + Vector3.up * 2f, 1.5f, 2.5f, 0.8f, 3.5f, 1.5f, 3f, 0.5f, 0.2f);
+        }
+        internal static void Splash(Vector3 at)
+        {
+            if (GameManager.IsHeadless || SceneSingleton<ParticleEffectManager>.i == null || GameAssets.i.splash_large == null) return;
+            SceneSingleton<ParticleEffectManager>.i.GetPrefabEffect(GameAssets.i.splash_large).Play(new Vector3(at.x, Datum.LocalSeaY, at.z), Quaternion.LookRotation(Vector3.up));
+        }
+    }
+
     /// <summary>The empty pod after the pylon let go: together for a moment, then in pieces.</summary>
     internal sealed class PodDebris : MonoBehaviour
     {
         public Rigidbody[] Pieces = new Rigidbody[0];   // left shell, right shell, left door, right door; the arm
-        private const float Together = 0.35f, Life = 30f;
+        private const float Together = 0.35f, Life = 55f;           // (less than a minute: so long at least their paint is kept)
         private float _t, _density;
         private bool _apart;
         private Vector3 _right, _up, _forward;
@@ -165,7 +203,7 @@ namespace MercatorStealthPods
             for (int i = 2; i < Mathf.Min(4, Pieces.Length); i++)
                 foreach (var door in doors)
                     if (door.name.EndsWith(i == 2 ? "_L" : "_R")) Pieces[i].transform.SetPositionAndRotation(door.transform.position, door.transform.rotation);
-            foreach (var p in Pieces) p.linearVelocity = velocity - up * 3.5f;
+            foreach (var p in Pieces) { p.linearVelocity = velocity - up * 3.5f; p.gameObject.AddComponent<PodPiece>(); }
             Puff(transform.position + up * 0.1f, velocity, 3);
         }
 
@@ -181,7 +219,7 @@ namespace MercatorStealthPods
                 // edge on at first, broadside once it tumbles
                 float area = i < 2 ? Mathf.Lerp(0.35f, 1.3f, open) : i < 4 ? Mathf.Lerp(0.11f, 0.7f, open) : Mathf.Lerp(0.2f, 0.6f, open), v = p.linearVelocity.magnitude;
                 p.AddForce(-0.5f * _density * area * v * p.linearVelocity);
-                if (p.position.y < Datum.LocalSeaY - 1f) Destroy(p.gameObject);
+                if (p.position.y < Datum.LocalSeaY - 1f) { PodPiece.Splash(p.position); Destroy(p.gameObject); }
             }
             if (_t > Life) Destroy(gameObject);
         }
@@ -189,6 +227,7 @@ namespace MercatorStealthPods
         private void ComeApart()
         {
             _apart = true;
+            if (Pieces.Length > 0 && Pieces[0] != null) BaySound.Once(Pieces[0].gameObject, null, "apart", 0.8f, 1f);
             for (int i = 4; i < Pieces.Length; i++)                              // out of the middle, nose first
             {
                 Pieces[i].linearVelocity -= _up * 2.2f;

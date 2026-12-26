@@ -234,7 +234,7 @@ namespace MercatorStealthPods
             for (int i = 0; i < steps.Length; i++) if (steps[i].Count > 20) { steps[i].Sort(); coats[i].Edge = steps[i][steps[i].Count / 2]; }
         }
 
-        private static int Closest(float[] c, int o, List<Coat> coats, out float distance)
+        internal static int Closest(float[] c, int o, List<Coat> coats, out float distance)
         {
             Measure(c, o, out float y, out float r, out float b);
             int best = 0; distance = float.MaxValue;
@@ -413,6 +413,20 @@ namespace MercatorStealthPods
                         }
                 }
             }
+            return to;
+        }
+
+        // ---------- the pod's own skin, and the paint on it ----------
+
+        /// <summary>How light a skin's own picture makes the paint in each pixel, beside what is usual in it (204: as it is).</summary>
+        internal static byte[] Shades(byte[] rgba)
+        {
+            int n = rgba.Length / 4;
+            var y = new float[n]; var count = new int[256];
+            for (int i = 0; i < n; i++) { y[i] = 0.3f * rgba[i * 4] + 0.59f * rgba[i * 4 + 1] + 0.11f * rgba[i * 4 + 2]; count[(int)y[i]]++; }
+            int middle = 0; for (int sum = 0; middle < 255 && (sum += count[middle]) < n / 2; ) middle++;
+            var to = new byte[n];
+            for (int i = 0; i < n; i++) to[i] = (byte)Math.Max(70f, Math.Min(250f, 204f * (float)Math.Pow(y[i] / Math.Max(middle, 8), 0.7)));
             return to;
         }
 

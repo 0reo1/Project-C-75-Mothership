@@ -11,13 +11,15 @@ namespace MercatorStealthPods
     internal sealed class EscortPilot : PilotBaseState
     {
         private enum Job { Escort, Hold, Patrol, Search, Wait }
-        private const float Radius = 2500f, Around = 7000f, Cruise = 155f, Slowest = 95f, Apart = 5f;
+        internal const float Radius = 2500f;
+        private const float Around = 7000f, Cruise = 155f, Slowest = 95f, Apart = 5f;
         private readonly Flight _flight;
         private readonly Drone _drone;
         private float _trim = 0.55f, _turn, _heading = float.NaN, _alone = -1f, _height;
         private Vector3 _on;
         private Job _job;
         private float _look;
+        private int _among;                                                     // a Decoy's place: which of the Decoys it is
         /// <summary>How far it is from its place beside the Mercator (m); from the circle, when it flies one.</summary>
         internal float Off { get; private set; }
 
@@ -44,9 +46,11 @@ namespace MercatorStealthPods
         }
 
         /// <summary>Out ahead of the Mercator, and wide, while there is nothing to hunt.</summary>
-        private static Vector3 Ahead(int slot)
+        private static Vector3 Ahead(int slot, string kind)
         {
             int row = slot / 2;
+            if (kind == Hammerheads.Decoy) return new Vector3((slot % 2 == 0 ? 1f : -1f) * (1200f + 1700f * row), 300f + 50f * row, 6500f - 500f * row);      // (further apart than Disguise.Apart)
+            if (kind == Hammerheads.Scout) return new Vector3((slot % 2 == 0 ? 1f : -1f) * (2500f + 1500f * row), 500f + 60f * row, 8500f - 600f * row);
             return new Vector3((slot % 2 == 0 ? 1f : -1f) * (1300f + 500f * row), 250f + 40f * row, 2600f - 300f * row);
         }
 
@@ -55,18 +59,20 @@ namespace MercatorStealthPods
             if (aircraft == null || aircraft.disabled) return;
             var mother = _flight != null ? _flight.Mother : null;
             if (mother == null || mother.disabled) { Alone(pilot); return; }
-            if (Time.timeSinceLevelLoad >= _look || Time.timeSinceLevelLoad < _look - 1f)
+            if (_drone.Fresh || Time.timeSinceLevelLoad >= _look || Time.timeSinceLevelLoad < _look - 1f)      // (a new order counts at once)
             {
                 _look = Time.timeSinceLevelLoad + 0.3f;
-                _job = Flight.GoesHome(_drone) ? Job.Wait : _drone.Targets.Count > 0 ? Job.Search : _drone.Standing == Order.Hold ? Job.Hold : _drone.Standing == Order.Hunt ? Job.Patrol : Job.Escort;
+                _job = Flight.GoesHome(_drone) ? Job.Wait : _drone.Around != null || _drone.Targets.Count > 0 ? Job.Search : _drone.Standing == Order.Hold ? Job.Hold : _drone.Standing == Order.Hunt ? Job.Patrol : Job.Escort;
+                if (_drone.Kind == Hammerheads.Decoy) { _among = 0; foreach (var o in _flight!.Out) if (o.Kind == Hammerheads.Decoy && o.Number < _drone.Number) _among++; }
                 stateDisplayName = _job switch { Job.Wait => "Waiting for the Mercator", Job.Search => "Searching its target", Job.Hold => "Holding", Job.Patrol => "Patrolling", _ => "Escorting the Mercator" };
             }
             // each in a place of its own: escorts nearest, those that wait outside of them
             int place = _job == Job.Escort || _job == Job.Hold ? _drone.Slot : _drone.Number - 1;
-            if (_job == Job.Hold) Circle(_drone.Point, _drone.Point.y + 40f * place, Radius);
-            else if (_job == Job.Search && _drone.Targets.Count > 0 && aircraft.NetworkHQ.TryGetKnownPosition(_drone.Targets[0], out var known)) Circle(known, known.y + 1500f + 60f * place, Around);
+            if (_job == Job.Patrol && _drone.Area) Circle(_drone.Point, _drone.Point.y + 40f * place, _drone.Kind == Hammerheads.Scout ? Radius * 1.8f : Radius);
+            else if (_job == Job.Hold) Circle(_drone.Point, _drone.Point.y + 40f * place, Radius);
+            else if (_job == Job.Search && (_drone.Around != null ? _drone.Around : _drone.Targets.Find(t => t != null)) is Unit about && aircraft.NetworkHQ.TryGetKnownPosition(about, out var known)) Circle(known, known.y + 1500f + 60f * place, Around);
             else if (mother.speed < Slowest || mother.radarAlt < 30f) Circle(mother.GlobalPosition(), mother.GlobalPosition().y + 450f + 40f * place, Radius);
-            else Beside(mother, _job == Job.Patrol ? Ahead(place) : Spot(_job == Job.Escort ? place : 10 + place));
+            else Beside(mother, _job == Job.Patrol ? Ahead(_drone.Kind == Hammerheads.Decoy ? _among : place, _drone.Kind) : Spot(_job == Job.Escort ? place : 10 + place));
         }
 
         /// <summary>
@@ -98,9 +104,7 @@ namespace MercatorStealthPods
             _heading = heading;
             if (far > 3000f)
             {
-                // meet it: where it will be when the drone gets there
-                float speed = Mathf.Max(aircraft.speed, 230f), a = v.sqrMagnitude - speed * speed, b = 2f * Vector3.Dot(rel, v), c = rel.sqrMagnitude, d = b * b - 4f * a * c;
-                Steer(rel + v * Mathf.Clamp(a < -1f && d > 0f ? (-b - Mathf.Sqrt(d)) / (2f * a) : 25f, 5f, 180f), 1000f, far > 2500f);
+                Steer(Meet(aircraft, rel, v, out float speed), speed, true, rel.y);
                 return;
             }
             var side = rel - ahead * along;
@@ -128,13 +132,51 @@ namespace MercatorStealthPods
             Steer(aim.normalized * speed * 6f + Vector3.up * up * 6f, speed, false);
         }
 
-        private void Steer(Vector3 aim, float speed, bool far)
+        /// <summary>
+        /// To a place that moves with the Mercator: where that will be when the drone gets there, and how fast. As fast as it can, but no faster
+        /// than what it can still lose on the way (it slows down by some 1.2 m/s²), or it would shoot past and have to fall back again.
+        /// </summary>
+        internal static Vector3 Meet(Aircraft craft, Vector3 rel, Vector3 v, out float speed)
+        {
+            float mine = Mathf.Max(craft.speed, 230f), a = v.sqrMagnitude - mine * mine, b = 2f * Vector3.Dot(rel, v), c = rel.sqrMagnitude, d = b * b - 4f * a * c;
+            float t = Mathf.Clamp(a < -1f && d > 0f ? (-b - Mathf.Sqrt(d)) / (2f * a) : 25f, 5f, 180f);
+            speed = v.magnitude + Slowing * t;
+            return rel + v * t;
+        }
+        internal static float Slowing = 1.7f;                                   // (m/s for each second left; the self-test changes it, to compare)
+
+        private const float Low = 500f, AsLow = 400f;                           // over the ground; and the Mercator so little higher
+
+        /// <summary>
+        /// Low over the ground, with some way to go: along the ground, if its Mercator is down there as well. (The game's autopilot then flies
+        /// there at one height over it, wherever it is going: under one that is up high it would stay for ever.) Else up first, clear of the hills.
+        /// </summary>
+        internal static bool AlongGround(Aircraft craft, ref Vector3 aim, float up)
+        {
+            if (craft.radarAlt >= Low) return false;
+            if (up < AsLow) return true;
+            aim.y = Mathf.Max(aim.y, new Vector2(aim.x, aim.z).magnitude * 0.25f);
+            return false;
+        }
+
+        /// <summary>
+        /// Down after its Mercator no faster than it can still level off from, gently, 40 m over the ground. (One that had been shot down it
+        /// followed into a valley: at the last moment it pulled up over the ground there, and into a bridge.)
+        /// </summary>
+        internal static void NotTooFast(Aircraft craft, ref Vector3 aim)
+        {
+            float flat = new Vector2(aim.x, aim.z).magnitude, speed = Mathf.Max(craft.speed, 60f), most = Mathf.Sqrt(10f * Mathf.Max(craft.radarAlt - 40f, 0f)) + 3f;
+            if (aim.y < 0f && flat > 1f) aim.y = Mathf.Max(aim.y, -flat * Mathf.Tan(Mathf.Asin(Mathf.Min(most / speed, 0.95f))));
+        }
+
+        private void Steer(Vector3 aim, float speed, bool far, float up = 0f)
         {
             _trim = Mathf.Clamp(_trim + (speed - aircraft.speed) * 0.006f * Time.fixedDeltaTime, 0.2f, 0.95f);
             controlInputs.throttle = Mathf.Clamp01(_trim + (speed - aircraft.speed) * 0.05f);
             controlInputs.customAxis1 = 1f;
             controlInputs.brake = 0f;
-            bool low = aircraft.radarAlt < 500f && far;
+            bool low = far && AlongGround(aircraft, ref aim, up);
+            NotTooFast(aircraft, ref aim);
             aircraft.autopilot.AutoAim((aircraft.transform.position + aim).ToGlobalPosition(), aimVelocity: true, ignoreCollisions: false, runwayAlign: false, 0.9f, 120f, followTerrain: low, low ? 200f : 0f, Vector3.zero);
         }
     }

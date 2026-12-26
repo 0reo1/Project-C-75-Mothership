@@ -117,11 +117,15 @@ namespace MercatorStealthPods
         /// <summary>Whose missile goes off near a Mercator or a Hammerhead, and where.</summary>
         internal static readonly List<string> Blasts = new List<string>();
 
+        /// <summary>For the film: something goes off there, with so much explosive (kg).</summary>
+        internal static System.Action<Vector3, float>? Blown;
+
         [HarmonyPatch(typeof(Missile), nameof(Missile.Detonate))]
         internal static class BlastPatch
         {
             private static void Prefix(Missile __instance)
             {
+                Blown?.Invoke(__instance.transform.position, __instance.GetYield());
                 Unit? near = null; float least = 400f;
                 foreach (var a in UnitRegistry.allAircraft)
                 {
@@ -133,6 +137,22 @@ namespace MercatorStealthPods
                 string Of(Unit? u) => u == null ? "nobody" : $"{u.definition?.jsonKey ?? u.name}#{u.persistentID} of {(u.NetworkHQ != null && u.NetworkHQ.faction != null ? u.NetworkHQ.faction.factionName : "no side")}";
                 UnitRegistry.TryGetUnit(__instance.targetID, out var target);
                 Blasts.Add($"{Time.time:0.0} s: {__instance.definition?.jsonKey ?? __instance.name} fired by {Of(__instance.owner)} at {Of(target)} goes off {least:0} m from {Of(near)}");
+            }
+        }
+
+        /// <summary>Shells that hit the aircraft that fired them, in every test. (The game doesn't write down who did that: "hurt by nobody".)</summary>
+        internal static readonly List<string> OwnHits = new List<string>(), OthersOwnHits = new List<string>();   // (ours, and the game's own aircraft)
+        internal static int FriendHits;
+
+        [HarmonyPatch(typeof(Unit), nameof(Unit.RegisterHit))]
+        internal static class OwnHitPatch
+        {
+            private static void Prefix(Unit __instance, Unit hitUnit, Vector3 relativePos, WeaponInfo weaponInfo)
+            {
+                if (!(__instance is Aircraft a)) return;
+                if (hitUnit != a) { if (hitUnit is Aircraft && hitUnit.NetworkHQ == a.NetworkHQ && a.NetworkHQ != null) FriendHits++; return; }
+                bool ours = Flight.Find(a, out _, out var d); string kind = ours ? d.Name : "the game's own " + (a.definition?.jsonKey ?? "?");
+                (ours ? OwnHits : OthersOwnHits).Add($"{Time.time:0.0} s: {kind} #{a.persistentID} with its {weaponInfo?.weaponName} at {relativePos:0.0}, {(a.pilots.Length > 0 ? a.pilots[0]?.currentState?.stateDisplayName : "")}, {a.speed:0} m/s, {Vector3.Angle(a.transform.forward, a.rb.linearVelocity):0} deg off its nose");
             }
         }
 
@@ -160,6 +180,44 @@ namespace MercatorStealthPods
 
         [HarmonyPatch(typeof(AeroPart), nameof(AeroPart.TakeShockwave))]
         internal static class ShockPatch { private static void Prefix(AeroPart __instance, Vector3 origin, float overpressure) => Hit(__instance.parentUnit, $"{__instance.name} shockwave {overpressure:0.0} from {Vector3.Distance(origin, __instance.transform.position):0} m"); }
+
+        /// <summary>
+        /// What hurts a Mercator's crew, and whose it was. They have hit points of their own, and when they are gone the game takes the aircraft out of the fight,
+        /// whole as it is. Whose crew is not to die of enemy fire: a test about something else goes on.
+        /// </summary>
+        internal static readonly List<string> Crew = new List<string>();
+        internal static int Shots, Jolts;
+        private static float _blast = -9f;
+        internal static Aircraft? Spared;
+
+        [HarmonyPatch(typeof(Pilot), nameof(Pilot.TakeDamage))]
+        internal static class CrewPatch
+        {
+            private static bool Prefix(Pilot __instance, float pierceDamage, float blastDamage, float fireDamage, float impactDamage, PersistentID dealerID)
+            {
+                var a = __instance.aircraft;
+                if (a == null || a.definition == null || a.definition.jsonKey != Plugin.MercatorKey) return true;
+                string by = UnitRegistry.TryGetUnit(dealerID, out var u) && u != null ? $"{u.definition?.jsonKey}#{u.persistentID}" : "nobody known";
+                Shots++;
+                if (blastDamage > 30f && dealerID.IsValid) _blast = Time.time;
+                if (Crew.Count < 40) Crew.Add($"{Time.time:0.0} s pierce {pierceDamage:0}, blast {blastDamage:0}, fire {fireDamage:0}, impact {impactDamage:0} by {by}");
+                return a != Spared;
+            }
+        }
+
+        /// <summary>More than 20 g hurts them, too. That may be the mod's doing, so it isn't kept from them.</summary>
+        [HarmonyPatch(typeof(Pilot), nameof(Pilot.TakeGForceDamage))]
+        internal static class JoltPatch
+        {
+            private static void Prefix(Pilot __instance, float sqrGForces)
+            {
+                var a = __instance.aircraft;
+                if (a == null || a.definition == null || a.definition.jsonKey != Plugin.MercatorKey) return;
+                bool blown = Mathf.Abs(Time.time - _blast) < 0.3f;               // (an enemy's missile went off beside it: not the mod's doing)
+                if (!blown) Jolts++;
+                if (Crew.Count < 40) Crew.Add($"{Time.time:0.0} s a jolt of {Mathf.Sqrt(sqrGForces):0} g{(blown ? " from that blast" : "")}");
+            }
+        }
 
         /// <summary>The camera stands where the self-test put it for a picture.</summary>
         [HarmonyPatch]
@@ -196,7 +254,21 @@ namespace MercatorStealthPods
         [HarmonyPatch(typeof(Aircraft), "StartEjectionSequence")]
         internal static class EjectPatch
         {
-            private static void Prefix(Aircraft __instance) => SelfTest.Note($"ejecting from {__instance.definition?.jsonKey} #{__instance.persistentID}, {__instance.radarAlt:0} m over the ground at {__instance.speed:0} m/s, {(__instance.pilots.Length > 0 ? __instance.pilots[0]?.currentState?.GetType().Name : "")}, parts off: {string.Join(", ", __instance.partLookup.Where(p => p == null || p.IsDetached()).Select(p => p == null ? "gone" : p.name).Take(5))}");
+            private static void Prefix(Aircraft __instance) => SelfTest.Note($"ejecting from {__instance.definition?.jsonKey} #{__instance.persistentID}, {__instance.radarAlt:0} m over the ground at {__instance.speed:0} m/s, {(__instance.pilots.Length > 0 ? __instance.pilots[0]?.currentState?.GetType().Name : "")}, parts off: {string.Join(", ", __instance.partLookup.Where(p => p == null || p.IsDetached()).Select(p => p == null ? "gone" : p.name).Take(5))}; {Hurt(__instance)}{(__instance.definition?.jsonKey == Plugin.DroneKey && __instance.radarAlt > 30f && !__instance.partLookup.Any(p => p == null || p.IsDetached()) ? "; before: " + FlightRecorder.Read(__instance) : "")}");
+        }
+
+        private static readonly AccessTools.FieldRef<Unit, Dictionary<PersistentID, float>> Credit = AccessTools.FieldRefAccess<Unit, Dictionary<PersistentID, float>>("damageCredit");
+
+        /// <summary>Whose drone: a Mercator's, or the game's own from a base.</summary>
+        internal static string Whose(Aircraft a) => Flight.Find(a, out var f, out var d) ? $"no. {d.Number} of Mercator #{(f.Mother == null ? "?" : f.Mother.persistentID.ToString())}, {d.Now}" : FlightRecorder.Was(a);
+
+        /// <summary>By whom, as the game counts it, and where.</summary>
+        internal static string Hurt(Aircraft a)
+        {
+            var by = Credit(a);
+            string who = by == null || by.Count == 0 ? "hurt by nobody" : "hurt by " + string.Join(", ", by.OrderByDescending(k => k.Value).Take(3).Select(k => $"{(UnitRegistry.TryGetPersistentUnit(k.Key, out var u) ? (k.Key == a.persistentID ? "itself" : u.definition != null ? u.definition.unitName : u.unitName) : "?")} {k.Value:0}"));
+            string where = string.Join(", ", a.partLookup.Where(p => p != null && !p.IsDetached() && p.hitPoints < 99f).OrderBy(p => p.hitPoints).Take(5).Select(p => $"{p.name} {p.hitPoints:0}"));
+            return who + (where.Length > 0 ? " (" + where + ")" : "");
         }
     }
 }

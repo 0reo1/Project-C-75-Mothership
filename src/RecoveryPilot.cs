@@ -63,7 +63,8 @@ namespace MercatorStealthPods
             aircraft.SetFlightAssist(enabled: true);
             Departure.Forget(aircraft);
             _deck.Coming.Add(this);
-            _deck.Report("Hammerhead returning");
+            if (Flight.Find(aircraft, out var flight, out var its) && flight.Mother == _deck.Mother) { if (!its.Turned) flight.Turned(its.Number); its.Turned = true; }      // (not once more after it has dodged a missile)
+            else Flight.Of(_deck.Mother)?.Report("Another Mercator's Hammerhead comes to you");
         }
 
         public override void LeaveState()
@@ -115,17 +116,15 @@ namespace MercatorStealthPods
             float far = rel.magnitude, along = Vector3.Dot(rel, ahead);
             Vector3 aim;
             float want;
-            if (far > 3000f && along > -1500f)
+            if (far > 3000f && (along > -1500f || far > 5000f))
             {
-                // meet it: where it will be when the drone gets there
-                float speed = Mathf.Max(aircraft.speed, 230f), a = v.sqrMagnitude - speed * speed, b = 2f * Vector3.Dot(rel, v), c = rel.sqrMagnitude, d = b * b - 4f * a * c;
-                float t = a < -1f && d > 0f ? (-b - Mathf.Sqrt(d)) / (2f * a) : 25f;
-                aim = rel + v * Mathf.Clamp(t, 5f, 180f);
-                want = 1000f;
+                // meet it: where it will be when the drone gets there (one that is ahead of it and near slows down instead, until it comes)
+                aim = EscortPilot.Meet(aircraft, rel, v, out want);
             }
             else
             {
-                var u = v + ahead * Mathf.Clamp(along * 0.07f, -60f, 80f);
+                // (it can't slow down by more than some 1.2 m/s², or it shoots past and has to fall back again)
+                var u = v + ahead * Mathf.Clamp(Mathf.Sign(along) * Mathf.Min(Mathf.Abs(along) * 0.07f, Mathf.Sqrt(2.2f * Mathf.Abs(along))), -60f, 80f);
                 var side = rel - ahead * along;
                 u += Vector3.ClampMagnitude(new Vector3(side.x, 0f, side.z) * 0.09f, 70f) + Vector3.up * Mathf.Clamp(side.y * 0.12f, -30f, 30f);
                 aim = u * 6f;
@@ -133,7 +132,8 @@ namespace MercatorStealthPods
             }
             controlInputs.throttle = Mathf.Clamp01(0.6f + (want - aircraft.speed) * 0.05f);
             controlInputs.customAxis1 = 1f;
-            bool low = aircraft.radarAlt < 500f && far > 2500f;
+            bool low = far > 2500f && EscortPilot.AlongGround(aircraft, ref aim, rel.y);
+            EscortPilot.NotTooFast(aircraft, ref aim);
             aircraft.autopilot.AutoAim((aircraft.transform.position + aim).ToGlobalPosition(), aimVelocity: true, ignoreCollisions: false, runwayAlign: false, 0.9f, 120f, followTerrain: low, low ? 200f : 0f, Vector3.zero);
 
             if (lane?.For != null && _deck.Steady && far < 260f && (aircraft.rb.linearVelocity - v).magnitude < 55f && Clear(lane, right)) Take(lane.For);
@@ -340,6 +340,7 @@ namespace MercatorStealthPods
     [HarmonyLib.HarmonyPatch(typeof(Aircraft), nameof(Aircraft.SetComplexPhysics))]     // the switch itself: one asked for just before still comes through
     internal static class KeepSimplePatch
     {
-        private static bool Prefix(Aircraft __instance) => !RecoveryPilot.GuidedNow.Contains(__instance) && !Deck.Gone.Contains(__instance);
+        // (and one that is out of the world already: asked for just before it was taken aboard, it came through right after, and the game put an error in its log)
+        private static bool Prefix(Aircraft __instance) => __instance != null && !RecoveryPilot.GuidedNow.Contains(__instance) && !Deck.Gone.Contains(__instance);
     }
 }

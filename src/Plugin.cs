@@ -28,16 +28,17 @@ namespace MercatorStealthPods
     [BepInDependency("com.nikkorap.blueprinter", BepInDependency.DependencyFlags.SoftDependency)]     // not needed; where it is, it comes first
     public class Plugin : BaseUnityPlugin
     {
-        public const string Guid = "c75.mothership", Version = "1.1.1";
+        public const string Guid = "c75.mothership", Version = "1.2.0";
         private const string Game = "0.35";                                     // the version it is made for
         internal const string MercatorKey = "CargoJet1", DroneKey = "UCAV1";    // C-75 Mercator, Q-4D Hammerhead
 
         internal static ManualLogSource Log = null!;
-        internal static ConfigEntry<bool> SelfTestRun = null!, SelfTestQuit = null!;
+        internal static ConfigEntry<bool> SelfTestRun = null!, SelfTestLight = null!, SelfTestQuit = null!;
         internal static ConfigEntry<string> SelfTestParts = null!;
-        internal static ConfigEntry<bool> Recovery = null!, Status = null!, Guard = null!;
+        internal static ConfigEntry<bool> Recovery = null!, Status = null!, Guard = null!, GuardiansLaunch = null!, DroneLivery = null!, DroneMarkings = null!, ComputerCarriers = null!;
         internal static ConfigEntry<float> ReloadSeconds = null!, HuntRadius = null!;
-        internal static ConfigEntry<KeyCode> WheelKey = null!;
+        internal static ConfigEntry<KeyCode> WheelKey = null!, CinematicKey = null!;
+        internal static ConfigEntry<bool> Cinematic = null!;
         internal static Encyclopedia? Enc;
         /// <summary>It was added, or that failed: once.</summary>
         internal static bool Tried { get; private set; }
@@ -47,25 +48,38 @@ namespace MercatorStealthPods
             Log = Logger;
             Recovery = Config.Bind("Recovery", "Enabled", true, "Hammerheads a Mercator launched come back to it when they are done, and are rearmed aboard: twice in each drop bay, once in each wing pod, which breaks away when that is used. Off: they land at air bases, as in the game, and a pod breaks away with its first launch. The host's setting counts.");
             ReloadSeconds = Config.Bind("Recovery", "ReloadSeconds", 60f, new ConfigDescription("Seconds a recovered Hammerhead takes to be refuelled, rearmed and ready again.", new AcceptableValueRange<float>(5f, 600f)));
-            WheelKey = Config.Bind("Orders", "WheelKey", KeyCode.C, "Hold this key in a Mercator for the wheel of orders to its Hammerheads; choose with the mouse, or with the number keys 1 to 6, and let go. Tapped, it stays open: tap again to give the order. (The wheel is also in the game's own radial menu, under Hammerheads: on a gamepad, hold D-Pad Left. In the outside views that opens it directly.)");
+            WheelKey = Config.Bind("Orders", "WheelKey", KeyCode.C, "Hold this key in a Mercator for the wheel of orders to its Hammerheads; choose with the mouse, or with the number keys 1 to 7, and let go. Tapped, it stays open: tap again to give the order. (The wheel is also in the game's own radial menu, under Hammerheads: on a gamepad, hold D-Pad Left. In the outside views that opens it directly.)");
             HuntRadius = Config.Bind("Orders", "HuntRadius", 40f, new ConfigDescription("How far from their Mercator Hammerheads look for targets of their own when they hunt freely (km). 0: anywhere, as in the game. The host's setting counts.", new AcceptableValueRange<float>(0f, 200f)));
             Status = Config.Bind("Orders", "ShowStatus", true, "The list of your Hammerheads on the screen while you fly a Mercator: what each is doing, its weapons and fuel, and the reloads left aboard.");
             Guard = Config.Bind("Orders", "GroundGuard", true, "Hammerheads launched from a Mercator pull up before they fly into the ground. The host's setting counts.");
+            GuardiansLaunch = Config.Bind("Orders", "GuardiansLaunch", true, "Guardians that stand ready aboard are launched by themselves when a missile is on its way to the Mercator, up to two of them. The host's setting counts.");
+            ComputerCarriers = Config.Bind("Computer", "ComputerCarriers", true, "Mercators flown by the computer, on both sides, are motherships too: they carry pods, stay back, send their Hammerheads out and take them back. Off: they drop their drones and go home, as in the game. The host's setting counts.");
+            DroneLivery = Config.Bind("Looks", "DronesWearLivery", true, "A Mercator's Hammerheads are painted in the livery it wears itself, as its pods are.");
+            DroneMarkings = Config.Bind("Looks", "DroneMarkings", true, "A Mercator's Hammerheads have their number and the sign of their class on them: the number they have on the list, and the sign on the orders wheel.");
+            Cinematic = Config.Bind("Pictures", "CinematicGraphics", false, "For pictures and films: the game drawn better than its own menu allows, and more slowly. All of it up to half as large again (as far as your graphics card's memory allows), the sharpest shadows, finer clouds, every shape at its best however far away. Only in the running game: your graphics settings stay as they are.");
+            CinematicKey = Config.Bind("Pictures", "CinematicKey", KeyCode.None, "A key that switches CinematicGraphics on and off while you play. None: no key.");
             SelfTestRun = Config.Bind("Developer", "SelfTest", false,
                 "Once, in the next single-player mission: fly a Mercator with the pods, check them, launch the drones, take pictures (BepInEx/MercatorStealthPods-selftest). Turns itself off.");
+            SelfTestLight = Config.Bind("Developer", "SelfTestLight", true, "Draw the game as cheaply as possible while the self-test runs, so that several copies of it can run at once. Only in the running game: your graphics settings stay as they are.");
             SelfTestQuit = Config.Bind("Developer", "SelfTestQuit", true, "Quit the game when the self-test is done.");
-            SelfTestParts = Config.Bind("Developer", "SelfTestParts", "all", "Which parts of the self-test to run, separated by commas: menu, old, kit, livery, strike, launch, smooth, recover, rearm, orders, obey, obeyhome, focus, aimed, wheel, escort, shield, radar, ground, manoeuvre, fly, takeoff; or all. (Alone: encyclopedia; twohost and twojoin.)");
+            SelfTestParts = Config.Bind("Developer", "SelfTestParts", "all", "Which parts of the self-test to run, separated by commas: menu, old, kit, livery, dronelivery, marks, launchall, hints, strike, launch, push, smooth, sound, recover, homing, below, few, runin, rearm, refit, again, orders, obey, obeyhome, focus, aimed, wheel, classes, mapping, escort, polish, pieces, another, fit, turrets, shield, alarm, radar, ships, skim, swarm, hive, scout, intercept, decoy, carrier, chased, decoys, apart, ground, manoeuvre, fly, takeoff, cost; or all. (Alone: encyclopedia, showcase, cinematic; twohost and twojoin; for pictures and films: looks, gallery, cinema, trailer, with film, draft, takes, ear; with others: second, memory.)");
 
             // on an object of its own, which nothing in the game can take away (BepInEx's is open to that by default)
             var home = new GameObject("C-75 Mothership") { hideFlags = HideFlags.HideAndDontSave };
             DontDestroyOnLoad(home);
             home.AddComponent<SelfTest>();
             home.AddComponent<PaintShop>();
+            home.AddComponent<DronePaint>();
+            home.AddComponent<Markings>();
             home.AddComponent<Loaded.Net>();
             home.AddComponent<Wheel>();
+            home.AddComponent<MapOrders>();
+            home.AddComponent<LightProfile>();
+            home.AddComponent<CinemaProfile>();
+            home.AddComponent<Recordings>();
             var harmony = new Harmony(Guid);
             // what the pods and the way home need: without these nothing is added at all
-            try { foreach (var patch in new[] { typeof(PodDoorsPatch), typeof(OldLoadoutPatch), typeof(DroneLaunchedPatch), typeof(DepartureSteeringPatch), typeof(ArmFittedPatch), typeof(DeckMessagePatch), typeof(HomewardPatch), typeof(LaunchOrderPatch), typeof(KeepSimplePatch), typeof(Loaded.VersionPatch), typeof(Loaded.ServerPatch), typeof(Loaded.MenuPatch) }) harmony.PatchAll(patch); }
+            try { foreach (var patch in new[] { typeof(PodDoorsPatch), typeof(OldLoadoutPatch), typeof(DroneLaunchedPatch), typeof(DepartureSteeringPatch), typeof(ArmFittedPatch), typeof(DeckMessagePatch), typeof(HomewardPatch), typeof(LaunchOrderPatch), typeof(QuietLaunchPatch), typeof(KeepSimplePatch), typeof(Loaded.VersionPatch), typeof(Loaded.ServerPatch), typeof(Loaded.MenuPatch) }) harmony.PatchAll(patch); }
             catch (Exception e)
             {
                 harmony.UnpatchSelf();
@@ -74,7 +88,7 @@ namespace MercatorStealthPods
                 return;
             }
             // the rest can each be missing (an update of the game may move something) without taking the others with it
-            foreach (var patch in new[] { typeof(TargetChoicePatch), typeof(ShotsPatch), typeof(OrderMessagePatch), typeof(LaserChoicePatch), typeof(LaserSafetyPatch), typeof(WheelActionsPatch), typeof(WheelAllowedPatch), typeof(WheelTriggerPatch), typeof(WheelUpdatePatch), typeof(WheelInUsePatch), typeof(WheelViewPatch), typeof(Loaded.LinePatch) })
+            foreach (var patch in new[] { typeof(TargetChoicePatch), typeof(ShotsPatch), typeof(OrderMessagePatch), typeof(LaserChoicePatch), typeof(LaserSafetyPatch), typeof(WheelActionsPatch), typeof(WheelAllowedPatch), typeof(WheelTriggerPatch), typeof(WheelUpdatePatch), typeof(WheelInUsePatch), typeof(WheelViewPatch), typeof(ShowcaseListPatch), typeof(ShowcaseJsonPatch), typeof(ShowcasePicturePatch), typeof(NewMissionPatch), typeof(DecoyBooksPatch), typeof(BaseRearmPatch), typeof(HandedBackPatch), typeof(PodHitPatch), typeof(MenuInfoPatch), typeof(DecoySupplyPatch), typeof(WaspCheckPatch), typeof(WaspDivePatch), typeof(Missiles.NotYetPatch), typeof(LaunchSoundPatch), typeof(SideLimitPatch), typeof(SteadyNosePatch), typeof(StillWorldPatch), typeof(Catch.FightPatch), typeof(Catch.LandingPatch), typeof(MapClickPatch), typeof(MapButtonPatch), typeof(KillPatch), typeof(Loaded.LinePatch) })
                 try { harmony.PatchAll(patch); }
                 catch (Exception e) { Log.LogError($"{patch.Name} doesn't fit this version of the game: {e.Message}"); }
         }

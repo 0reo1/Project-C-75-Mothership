@@ -23,6 +23,9 @@ namespace MercatorStealthPods
         /// <summary>Seconds until that missile is there; null: it isn't after us.</summary>
         internal float? Left(Missile m) => _threats.TryGetValue(m, out var t) ? t.Left : (float?)null;
 
+        /// <summary>A missile on its way to that aircraft, near enough to do something about it.</summary>
+        internal static bool Inbound(Aircraft mother) => UnitRegistry.allUnits.Any(u => u is Missile m && !m.disabled && m.NetworkHQ != null && m.NetworkHQ != mother.NetworkHQ && m.targetID.Equals(mother.persistentID) && Vector3.Distance(m.transform.position, mother.transform.position) < Notice * 1.6f);
+
         internal void Tick()
         {
             float now = Time.timeSinceLevelLoad;

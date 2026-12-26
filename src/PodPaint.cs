@@ -231,17 +231,37 @@ namespace MercatorStealthPods
     /// <summary>Paints pods: one picture for each livery and place, kept for the next pod there.</summary>
     internal sealed class PaintShop : MonoBehaviour
     {
-        internal sealed class Pod { public Texture2D? Paint; public float Seen; internal Task<byte[]>? Work; }
+        internal sealed class Pod { public Texture2D? Paint; public byte[]? Tones; public float Seen; internal Task<byte[]>? Work; }
 
         private sealed class Job
         {
             public Texture Livery = null!; public string Name = ""; public float Since;
             public bool Fetched, Failed;
             public Task<(Paintwork.Cloth[] cloths, List<Paintwork.Coat> coats)>? Cloths;
-            public readonly Pod?[] Pods = new Pod?[4];
+            public readonly Pod?[] Pods = new Pod?[DronePaint.Place + 1];
         }
 
-        private const int Fetch = 2048, Keep = 4;
+        private const int Fetch = 2048;
+        /// <summary>How light the drones' paint is, in so many fields across and up.</summary>
+        internal const int Coarse = 64;
+        private static byte[] Lightness(byte[] px)
+        {
+            var tones = new byte[Coarse * Coarse];
+            int step = Paintwork.Size / Coarse, every = Math.Max(1, step / 8);
+            for (int f = 0; f < tones.Length; f++)
+            {
+                float sum = 0f; int n = 0;
+                for (int y = every / 2; y < step; y += every) for (int x = every / 2; x < step; x += every, n++) { int i = ((f / Coarse * step + y) * Paintwork.Size + f % Coarse * step + x) * 4; sum += px[i] * 0.3f + px[i + 1] * 0.59f + px[i + 2] * 0.11f; }
+                tones[f] = (byte)(sum / n);
+            }
+            return tones;
+        }
+        /// <summary>So many liveries are kept, and one that nobody wears so long goes (s). (The self-test has less patience.)</summary>
+        internal static int Keep = 4;
+        internal static float Unworn = 60f;
+        internal const string Ours = "Mercator pod ";
+        /// <summary>For the tests: how often somebody came with our own paint for a livery. Must stay 0.</summary>
+        internal static int Refused { get; private set; }
         private float _clear;
         private static readonly List<Job> Jobs = new List<Job>();
         /// <summary>What was painted and how long it took (the self-test tells).</summary>
@@ -250,6 +270,7 @@ namespace MercatorStealthPods
         /// <summary>A pod's paint for a livery; it is started if it isn't there yet, and has no picture until it is done.</summary>
         internal static Pod? Order(Texture livery, int place)
         {
+            if (livery.name.StartsWith(Ours)) { Refused++; return null; }        // never a paint made of our own paint, again and again
             var job = Jobs.FirstOrDefault(j => ReferenceEquals(j.Livery, livery));
             if (job == null)
             {
@@ -286,7 +307,9 @@ namespace MercatorStealthPods
                     var (_, nacelles) = await PodSkin.Laid!;
                     var cloths = nacelles.Select(n => Paintwork.Cut(n, px, size, size)).ToArray();
                     var coats = Paintwork.Coats(cloths);
-                    return (cloths.Select(c => Paintwork.Clean(c, coats)).ToArray(), coats);
+                    var clean = cloths.Select(c => Paintwork.Clean(c, coats)).ToArray();
+                    for (int k = 0; k < clean.Length; k++) DronePaint.Dump?.Invoke($"{job.Name}_{coats.Count}_{k}", clean[k].C);
+                    return (clean, coats);
                 });
             });
         }
@@ -304,6 +327,14 @@ namespace MercatorStealthPods
                     if (pod == null || pod.Paint != null) continue;
                     if (pod.Work == null)
                     {
+                        if (place == DronePaint.Place)
+                        {
+                            if (!(DronePaint.Shape is { } shape)) continue;        // not laid out yet
+                            var (four, paints4) = job.Cloths.Result;
+                            byte[] light = DronePaint.Light, bare = DronePaint.Bare;
+                            pod.Work = Task.Run(() => { var px = DroneCut.Paint(shape, light, bare, four, paints4); pod.Tones = Lightness(px); return px; });
+                            continue;
+                        }
                         // left tip, right tip, left inner, right inner: each from the engines on its side, the nearer one first
                         int side = place % 2 * 2, near = place / 2, seed = place;
                         var (cloths, coats) = job.Cloths.Result;
@@ -313,7 +344,7 @@ namespace MercatorStealthPods
                     }
                     if (!pod.Work.IsCompleted) continue;
                     if (pod.Work.IsFaulted) { Give(job, pod.Work.Exception!.InnerException ?? pod.Work.Exception); break; }
-                    var t = new Texture2D(Paintwork.Size, Paintwork.Size, TextureFormat.RGBA32, true, false) { name = $"Mercator pod {place}: {job.Name}", wrapMode = TextureWrapMode.Clamp, anisoLevel = 8, hideFlags = HideFlags.HideAndDontSave };
+                    var t = new Texture2D(Paintwork.Size, Paintwork.Size, TextureFormat.RGBA32, true, false) { name = $"{Ours}{place}: {job.Name}", wrapMode = TextureWrapMode.Clamp, anisoLevel = 8, hideFlags = HideFlags.HideAndDontSave };
                     t.SetPixelData(pod.Work.Result, 0);
                     t.Apply(true, true);
                     pod.Paint = t;
@@ -331,7 +362,7 @@ namespace MercatorStealthPods
         /// <summary>Liveries nothing has worn for a minute, the longest first (a minute: a pod that broke away may still be falling).</summary>
         private static void Clear()
         {
-            var old = Jobs.Where(j => (j.Failed || j.Cloths != null && j.Cloths.IsCompleted) && j.Pods.All(p => p == null || p.Work == null && Time.unscaledTime - p.Seen > 60f)).OrderBy(j => j.Pods.Max(p => p?.Seen ?? 0f)).FirstOrDefault();
+            var old = Jobs.Where(j => (j.Failed || j.Cloths != null && j.Cloths.IsCompleted) && j.Pods.All(p => p == null || p.Work == null && Time.unscaledTime - p.Seen > Unworn)).OrderBy(j => j.Pods.Max(p => p?.Seen ?? 0f)).FirstOrDefault();
             if (old == null) return;
             foreach (var p in old.Pods) if (p?.Paint != null) Destroy(p.Paint);
             Jobs.Remove(old);

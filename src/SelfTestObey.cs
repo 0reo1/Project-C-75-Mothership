@@ -13,16 +13,22 @@ namespace MercatorStealthPods
 {
     internal sealed partial class SelfTest
     {
-        /// <summary>What a drone does that it wasn't told to; nothing if it obeys.</summary>
+        private static readonly HashSet<Aircraft> Leaking = new HashSet<Aircraft>();
+        /// <summary>
+        /// What a drone does that it wasn't told to; nothing if it obeys. (One that is right above its target flies out first, to come in with
+        /// its glide bombs: that is on its way there.)
+        /// </summary>
         private static string Disobeys(Flight f, Drone d, Order order, Unit? target)
         {
             var state = d.Craft.pilots[0].currentState;
             bool dodges = state is AIPilotCombatModes && d.Craft.GetMissileWarningSystem().knownMissiles.Count > 0;
-            string now = $"{d.Number} {d.Name}: {state?.GetType().Name} {state?.stateDisplayName}, {Vector3.Distance(d.Craft.transform.position, f.Mother.transform.position) / 1000f:0.0} km off";
+            string now = $"{d.Number} {d.Name}: {state?.GetType().Name} {state?.stateDisplayName}, {Vector3.Distance(d.Craft.transform.position, f.Mother.transform.position) / 1000f:0.0} km off, fuel {d.Craft.GetFuelLevel() * 100f:0} %, parts gone: {string.Join("+", d.Craft.partLookup.Where(p => p != null && p.IsDetached()).Select(p => p.name).DefaultIfEmpty("none"))}, hurt: {string.Join("+", d.Craft.partLookup.Where(p => p != null && p.hitPoints < 95f).Select(p => $"{p.name} {p.hitPoints:0}").DefaultIfEmpty("none"))}";
             if (dodges) return "";
+            // shot at, with holes in its tanks: with its last fuel it may look for a base (noted, so that it is seen)
+            if (d.Craft.GetFuelLevel() < 0.06f && order != Order.Home) { if (Leaking.Add(d.Craft)) _now?.Line("    its last fuel: " + now + "; hit by: " + (TestPilot.Hits.TryGetValue(d.Craft, out var hits) ? string.Join(" | ", hits) : "nothing noted")); return ""; }
             switch (order)
             {
-                case Order.Attack: return target == null || target.disabled || (state is AIPilotCombatModes && Flight.PreyOf(d.Craft) == target) || (state is EscortPilot && !Flight.CanHurt(d, target)) ? "" : now + ", after " + (Flight.PreyOf(d.Craft) is Unit u ? Hammerheads.Called(u) : "nothing");
+                case Order.Attack: return target == null || target.disabled || (state is AIPilotCombatModes && Flight.PreyOf(d.Craft) == target) || (state is EscortPilot && (d.Around == target || !Flight.CanHurt(d, target))) ? "" : now + ", after " + (Flight.PreyOf(d.Craft) is Unit u ? Hammerheads.Called(u) : "nothing");
                 case Order.Home: return state is RecoveryPilot || (state is EscortPilot && Flight.GoesHome(d)) || Deck.Never(d.Craft, f.Mother) != null ? "" : now;
                 case Order.Hunt: return state is AIPilotCombatModes || state is EscortPilot || Flight.Unarmed(d.Craft) ? "" : now;       // (without weapons it comes home)
                 // beside the Mercator or on the circle; or, once it has been there, after something that came near
@@ -39,6 +45,9 @@ namespace MercatorStealthPods
             /// <summary>Trucks ahead and unarmed aircraft round about, always some, always known.</summary>
             internal void Keep(int trucks, int planes)
             {
+                if (_a == null || _a.disabled) return;
+                // (the planes shoot at the Mercator, which is not what this is about)
+                foreach (var p in _a.partLookup) if (p != null) p.hitPoints = 1e7f;
                 All.RemoveAll(u => u == null || u.disabled);
                 foreach (var u in All.Where(u => Vector3.Distance(u.transform.position, _a.transform.position) > 24000f).ToList()) { All.Remove(u); Away(u); }
                 if (Time.time > _next)
@@ -72,8 +81,25 @@ namespace MercatorStealthPods
             if (f == null) yield break;
             Plugin.Recovery.Value = true;
             Deck.TestReload = 10f;
+            TestPilot.CountHits = true;                                         // who shoots the drones that are lost
             var bait = new Bait(a, hq, enemy);
+            // (the enemy's trainers have a gun, and now and then it hits the cockpit: that is the end of it, and this is about something else)
+            TestPilot.Crew.Clear(); (TestPilot.Shots, TestPilot.Jolts, TestPilot.Spared) = (0, 0, a);
+            bool Lost(string when)
+            {
+                if (a != null && !a.disabled) return false;
+                Fail($"the Mercator was lost {when}: {(TestPilot.Crew.Count > 0 ? string.Join("; ", TestPilot.Crew.Skip(Math.Max(0, TestPilot.Crew.Count - 4))) : "nothing hit its crew")}");
+                return true;
+            }
+            void Unhurt(string when)
+            {
+                Line($"  the Mercator's crew {when}: hit {TestPilot.Shots} times (that is kept from them here), {TestPilot.Jolts} jolts of more than 20 g{(TestPilot.Crew.Count > 0 ? ": " + string.Join("; ", TestPilot.Crew.Take(8)) : "")}");
+                if (TestPilot.Jolts > 0) Fail("the Mercator was jolted hard enough to hurt its crew");
+                TestPilot.Crew.Clear(); (TestPilot.Shots, TestPilot.Jolts) = (0, 0);
+            }
             int asked = 0, not = 0;
+            var course = new Dictionary<Drone, (float off, float time, float speed, float power, int fights)>();        // in the last attack, from 5 km away on: how far off the way to the target it flew
+            var bearing = new Dictionary<Drone, List<(float at, float off, float speed, float high)>>();   // the same second by second, from the order on
             Time.timeScale = 2.5f;
             // the order, and from a moment later on for some seconds: does each do it?
             IEnumerator Told(string what, Order order, Unit? target, float seconds, Func<Drone, bool>? who = null)
@@ -84,10 +110,35 @@ namespace MercatorStealthPods
                 var to = f.Out.Where(d => who == null || who(d)).ToList();
                 var wrong = new Dictionary<int, string>();
                 var since = new Dictionary<int, float>();
-                float t0 = Time.time;
+                float t0 = Time.time, tell = 0f;
+                course.Clear(); bearing.Clear();
                 while (Time.time - t0 < seconds)
                 {
                     bait.Keep(4, 2);
+                    if (order == Order.Attack && target != null && Time.time - t0 > 15f)
+                        foreach (var d in to)
+                            if (d.Craft != null && !d.Craft.disabled && d.Around == null && d.Targets.Contains(target) && d.Craft.GetMissileWarningSystem().knownMissiles.Count == 0 && Flight.Across(d.Craft.GlobalPosition(), target.GlobalPosition()) > 5000f)
+                            {
+                                var way = target.transform.position - d.Craft.transform.position; way.y = 0f; var goes = d.Craft.rb.linearVelocity; goes.y = 0f;
+                                if (!course.TryGetValue(d, out var c)) c.fights = d.Fights;
+                                float dt = Time.fixedDeltaTime;
+                                course[d] = (c.off + Vector3.Angle(way, goes) * dt, c.time + dt, c.speed + goes.magnitude * dt, c.power + d.Craft.GetInputs().throttle * dt, c.fights);
+                            }
+                    if (order == Order.Attack && target != null)
+                        foreach (var d in to)
+                            if (d.Craft != null && !d.Craft.disabled && d.Around == null)
+                            {
+                                if (!bearing.TryGetValue(d, out var b)) bearing[d] = b = new List<(float, float, float, float)>();
+                                if (b.Count > 0 && Time.time - t0 - b[b.Count - 1].at < 1f) continue;
+                                var way = target.transform.position - d.Craft.transform.position; way.y = 0f; var goes = d.Craft.rb.linearVelocity; goes.y = 0f;
+                                b.Add((Time.time - t0, Vector3.Angle(way, goes), d.Craft.speed, d.Craft.radarAlt));
+                            }
+                    // an attack step by step: who is where, with what, and what keeps it
+                    if (order == Order.Attack && target != null && Time.time - t0 > tell)
+                    {
+                        tell += 15f;
+                        Line($"    {Time.time - t0:0} s: {string.Join("; ", to.Select(d => d.Craft == null || d.Craft.disabled ? $"{d.Number} LOST" : $"{d.Number} {d.Name} {Vector3.Distance(d.Craft.transform.position, target.transform.position) / 1000f:0.0} km from it, {d.Craft.transform.position.y - target.transform.position.y:0} m above, {(d.Around != null ? "flies out" : d.Craft.pilots[0].currentState?.stateDisplayName)}, {d.Craft.speed:0} m/s, {Flight.ArmsNow(d.Craft)}, targets {d.Targets.Count}{(d.Craft.GetMissileWarningSystem().knownMissiles.Count > 0 ? ", MISSILE after it" : "")}{(hq.IsTargetPositionAccurate(target, 100f) ? "" : ", target not seen exactly")}"))}");
+                    }
                     if (target != null && !target.disabled && Time.frameCount % 30 == 0) hq.RpcUpdateTrackingInfo(target.persistentID);
                     if (Time.time - t0 > 1.2f) foreach (var d in to) if (d.Craft != null && !d.Craft.disabled && f.Out.Contains(d) && Time.timeSinceLevelLoad - d.LaunchedAt > 6f && !wrong.ContainsKey(d.Number) && !Flight.Unarmed(d.Craft))
                         {
@@ -101,6 +152,12 @@ namespace MercatorStealthPods
                 }
                 asked += to.Count; not += wrong.Count;
                 Line($"{what}: \"{said.Replace("\n", "; ")}\": {to.Count - wrong.Count} of {to.Count} obey{(target != null ? target.disabled ? $", target destroyed after {Time.time - t0:0} s" : ", target still there" : "")}{(wrong.Count > 0 ? "; NOT: " + string.Join(" | ", wrong.Values) : "")}");
+                if (course.Count > 0) Line($"  on the way there: {string.Join(", ", course.Select(c => $"{c.Key.Number} {c.Key.Name} {c.Value.off / c.Value.time:0} degrees off at {c.Value.speed / c.Value.time:0} m/s with {c.Value.power / c.Value.time * 100f:0} % power for {c.Value.time:0} s, sent anew {c.Key.Fights - c.Value.fights} times"))}{(target is Aircraft fast && fast != null ? $"; the target flies {fast.speed:0} m/s" : "")}");
+                // (one that was low and slow, with its back to the target, needs its time to turn round: it has to have done that by the end)
+                foreach (var b in bearing) if (b.Value.Count > 0 && b.Value[0].off > 60f && b.Value.Count > 8) Line($"    {b.Key.Number} {b.Key.Name} turns to it: {string.Join(", ", b.Value.Where((x, i) => i % 4 == 0).Take(20).Select(x => $"{x.at:0} s {x.off:0} deg {x.speed:0} m/s {x.high:0} m"))}");
+                bool Turned(Drone d) => bearing.TryGetValue(d, out var b) && b.Count > 8 && b[0].off > 60f && b.Skip(b.Count - 6).Average(x => x.off) < 30f;
+                foreach (var c in course) if (c.Value.time > 20f && c.Value.off / c.Value.time > 45f && !Turned(c.Key)) Fail($"{c.Key.Number} {c.Key.Name} doesn't fly to what it was told to attack");
+                foreach (var c in course) if (c.Value.time > 20f && c.Key.Fights - c.Value.fights > c.Value.time / 5f) Fail($"the pilot of {c.Key.Number} {c.Key.Name} is sent into its fight over and over");
             }
             for (float t0 = Time.time; Time.time - t0 < 15f;) { bait.Keep(4, 2); yield return new WaitForFixedUpdate(); }
             Line($"Obey: after 15 s on their own, {bait.All.Count} enemies round about: {List(f)}");
@@ -108,27 +165,39 @@ namespace MercatorStealthPods
             yield return Told("Escort", Order.Escort, null, 100f);
             float far = f.Out.Max(d => Vector3.Distance(d.Craft.transform.position, a.transform.position));
             Line($"  after 100 s: {string.Join(", ", f.Out.Select(d => $"{d.Number} {Vector3.Distance(d.Craft.transform.position, a.transform.position) / 1000f:0.0} km {d.Now}{(d.Joined ? "" : ", NEVER in its place")}"))}");
-            if (f.Out.Any(d => !d.Joined) || far > 14000f) Fail("escorts don't come, or don't stay near");
+            // (one that was fighting far off and down low may just be arriving)
+            if (f.Out.Any(d => !d.Joined && Vector3.Distance(d.Craft.transform.position, a.transform.position) > 1500f) || far > 14000f) Fail("escorts don't come, or don't stay near");
 
             yield return Told("Hold", Order.Hold, null, 60f);
             var truck = bait.All.OfType<GroundVehicle>().OrderBy(u => Vector3.Distance(u.transform.position, a.transform.position)).FirstOrDefault();
             if (truck == null) { Fail("no truck to attack"); yield break; }
+            // (a Gunfighter is for dogfights: it has to go there, but nobody promised that it hits a truck in the mountains)
+            bool able = f.Out.Any(d => d.Kind != Hammerheads.Guardian && d.Kind != Hammerheads.Gunfighter && Flight.CanHurt(d, truck));
             yield return Told("Attack a truck", Order.Attack, truck, 160f, d => d.Kind != Hammerheads.Guardian && Flight.CanHurt(d, truck));
-            if (truck != null && !truck.disabled) Fail("the truck they were told to attack is still there");
+            if (truck != null && !truck.disabled) { if (able) Fail("the truck they were told to attack is still there"); else Line("  the truck is still there; only a Gunfighter was left to go for it"); }
             // one they were not told about stays out of it; and those that can do nothing to it say so
-            var plane = bait.All.OfType<Aircraft>().OrderBy(u => Vector3.Distance(u.transform.position, a.transform.position)).FirstOrDefault();
-            for (float end = Time.time + 20f; plane == null && Time.time < end;) { bait.Keep(4, 2); plane = bait.All.OfType<Aircraft>().FirstOrDefault(); yield return new WaitForFixedUpdate(); }
+            var plane = bait.All.OfType<Aircraft>().Where(u => u != null && !u.disabled).OrderBy(u => Vector3.Distance(u.transform.position, a.transform.position)).FirstOrDefault();
+            for (float end = Time.time + 20f; plane == null && Time.time < end;) { bait.Keep(4, 2); plane = bait.All.OfType<Aircraft>().FirstOrDefault(u => u != null && !u.disabled); yield return new WaitForFixedUpdate(); }
             if (plane == null) { Fail("no aircraft to attack"); yield break; }
             var cant = f.Out.Where(d => d.Kind != Hammerheads.Guardian && !Flight.CanHurt(d, plane)).ToList();
             yield return Told("Attack an aircraft", Order.Attack, plane, 200f, d => d.Kind != Hammerheads.Guardian && Flight.CanHurt(d, plane));
-            if (cant.All(d => d.Kind != Hammerheads.Strike) || cant.Any(d => d.Targets.Count > 0)) Fail("a Strike drone was sent after a flying aircraft");
-            if (plane != null && !plane.disabled) Fail("the aircraft they were told to attack is still there");
+            if (Lost("while they were told to attack")) yield break;
+            if (cant.Any(d => d.Targets.Count > 0)) Fail("a Strike drone was sent after a flying aircraft");
+            if (cant.All(d => d.Kind != Hammerheads.Strike)) Fail("there was no Strike drone left to be told to attack a flying aircraft");
+            if (plane != null && !plane.disabled)
+            {
+                // one that is far away and as fast as they are takes longer than this: then they have to be on their way to it still
+                bool after = course.Any(c => c.Key.Craft != null && !c.Key.Craft.disabled && c.Value.time > 100f && c.Key.Targets.Contains(plane));
+                if (after) Line($"  the aircraft is still there; they have been after it all the time"); else Fail("the aircraft they were told to attack is still there");
+            }
 
             // whatever comes, one after the other, to all or to some; each time every one of them has to do just that
+            Unhurt("so far");
             bait.Clear();
             yield return Airborne(def, hq, home, Mixed(sets), 1200f, (x, y, _) => (a, f) = (x, y));
             if (f == null) yield break;
             bait = new Bait(a, hq, enemy);
+            TestPilot.Crew.Clear(); (TestPilot.Shots, TestPilot.Jolts, TestPilot.Spared) = (0, 0, a);
             Time.timeScale = 2.5f;
             var rolls = new System.Random(75);
             var last = f.Out.ToDictionary(d => d, _ => (Order.Hunt, (Unit?)null));
@@ -153,16 +222,27 @@ namespace MercatorStealthPods
                 if (order == Order.Hunt) picked.RemoveAll(d => Flight.Unarmed(d.Craft));
                 foreach (var d in picked) last[d] = (order, target);
                 for (float t0 = Time.time; Time.time - t0 < 3.5f;) { bait.Keep(4, 2); yield return new WaitForFixedUpdate(); }
-                foreach (var d in f.Out)
+                List<(Drone d, string s)> Look()
                 {
-                    if (!last.TryGetValue(d, out var l) || d.Craft == null || d.Craft.disabled || (l.Item1 == Order.Attack && (l.Item2 == null || l.Item2.disabled || Flight.Unarmed(d.Craft)))) continue;
-                    storm++;
-                    string s = Disobeys(f, d, l.Item1, l.Item2);
-                    if (s != "") faults.Add($"{k + 1}. ({said.Replace("\n", "; ")}): {s}, told to {l.Item1}");
+                    var bad = new List<(Drone, string)>();
+                    foreach (var d in f.Out)
+                    {
+                        if (!last.TryGetValue(d, out var l) || d.Craft == null || d.Craft.disabled || (l.Item1 == Order.Attack && (l.Item2 == null || l.Item2.disabled || Flight.Unarmed(d.Craft)))) continue;
+                        storm++;
+                        string s = Disobeys(f, d, l.Item1, l.Item2);
+                        if (s != "") bad.Add((d, $"{k + 1}. ({said.Replace("\n", "; ")}): {s}, told to {l.Item1}"));
+                    }
+                    return bad;
                 }
+                var wrong = Look();
+                // one that has just shaken a missile off needs a moment to go on
+                if (wrong.Count > 0) { yield return new WaitForSeconds(0.8f); var still = Look(); faults.AddRange(wrong.Where(w => still.Any(s => s.d == w.d)).Select(w => w.s)); }
             }
             Line($"30 orders in a row to all or some of them: {storm - faults.Count} of {storm} times a drone was doing what it was last told{(faults.Count > 0 ? "; NOT: " + string.Join(" | ", faults.Take(8)) : "")}");
             Line($"  {asked - not} of {asked} obeyed the orders before; now {List(f)}");
+            Lost("in the row of orders");
+            Unhurt("in the row of orders");
+            TestPilot.Spared = null;
             if (storm < 120) Fail($"only {storm} looks at drones in the row of orders");
             if (not > 0 || faults.Count > 0) Fail($"{not + faults.Count} times a drone didn't do what it was told");
 

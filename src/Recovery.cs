@@ -23,7 +23,7 @@ using UnityEngine;
 namespace MercatorStealthPods
 {
     /// <summary>A Mercator's drop bays and wing pods as a flight deck.</summary>
-    internal sealed class Deck : MonoBehaviour
+    internal sealed partial class Deck : MonoBehaviour
     {
         internal const int HoldRoom = 4;
         /// <summary>Times a drone can be refuelled and rearmed in each before the Mercator itself has to.</summary>
@@ -31,10 +31,11 @@ namespace MercatorStealthPods
         /// <summary>The self-test doesn't wait a whole minute.</summary>
         internal static float TestReload;
         private const int Mark = 0x4D52;                                        // our messages among the game's re-arm ones
-        private enum Do { Lower = 1, PutAway, Catch, Ready, IntoHold, OutOfHold, Close, LetGo, DropPod }
+        private enum Do { Lower = 1, PutAway, Catch, Ready, IntoHold, OutOfHold, Close, LetGo, DropPod, Launch }
 
         internal sealed class Bay
         {
+            public int Id;                                                      // the same on every machine: its place among the aircraft's stations
             public Hardpoint Hardpoint = null!;
             public MountedUnit Unit = null!;
             public RecoveryArm Arm = null!;
@@ -49,6 +50,13 @@ namespace MercatorStealthPods
             public Unit? Coming;                                                // the one its arm came down for
             public float ReadyAt, Since, EmptySince;                            // ready never: nothing left to rearm it with
             public float Weight;                                                // of that drone, on the bay
+            public int Number;                                                  // the drone's own on its pilot's list, which it keeps while it is aboard; 0: none yet
+            public int Planned;                                                 // none yet: the one it will have, and has painted on
+            public string Came = "", Next = "";                                 // the class of the one being rearmed; what it goes out as, "": the same
+            public Duty? Duty;                                                  // what it goes out again for by itself (Relaunch.cs)
+            public bool Queued;                                                 // "launch all": it goes as soon as it is its turn, and until it is out
+            public List<Unit>? SentAt;                                          // the targets selected then
+            public string Kind => Hammerheads.KeyOf(Unit.info);
             public bool Free => Usable && !Loading && Unit.ammo <= 0 && !Unit.gameObject.activeSelf && !Arm.Out;
             public bool Loaded => Unit.ammo > 0;
         }
@@ -59,7 +67,7 @@ namespace MercatorStealthPods
 
         internal Aircraft Mother = null!;
         internal readonly List<Bay> Bays = new List<Bay>();
-        internal readonly List<float> Hold = new List<float>();                 // when each drone in the hold is ready
+        internal readonly List<Stored> Hold = new List<Stored>();
         internal readonly List<RecoveryPilot> Coming = new List<RecoveryPilot>();
         /// <summary>One way in: to a wing pod, or to the drop bays. Each takes one drone at a time, all of them at once.</summary>
         internal sealed class Lane
@@ -71,6 +79,8 @@ namespace MercatorStealthPods
         internal readonly Lane[] Lanes = { new Lane { Pods = true }, new Lane { Pods = true }, new Lane { Pods = true }, new Lane { Pods = true }, new Lane() };
         private Lane ToBays => Lanes[Lanes.Length - 1];
         internal int Recovered { get; private set; }
+        /// <summary>How full its tanks were when the computer took it over as a mothership.</summary>
+        internal float SetOutWith;
         private float _steadySince, _check;
 
         internal static bool Server => NetworkManagerNuclearOption.i != null && NetworkManagerNuclearOption.i.Server.Active;
@@ -83,7 +93,10 @@ namespace MercatorStealthPods
             deck.Bays.RemoveAll(b => b.Unit == null || b.Hardpoint == hardpoint);
             var a = Instantiate(arm, hardpoint.transform, false);
             a.name = "Arrestor arm";
-            var bay = new Bay { Hardpoint = hardpoint, Unit = unit, Arm = a.GetComponent<RecoveryArm>(), Deck = deck, Pod = pod };
+            var sets = aircraft.weaponManager.hardpointSets;
+            int set = System.Array.FindIndex(sets, s => s != null && s.hardpoints.Contains(hardpoint));
+            var bay = new Bay { Id = set * 8 + sets[set].hardpoints.IndexOf(hardpoint), Hardpoint = hardpoint, Unit = unit, Arm = a.GetComponent<RecoveryArm>(), Deck = deck, Pod = pod };
+            deck._sorted = false;
             bay.Supplies = bay.Full;
             if (pod != null) pod.Bay = bay;
             bay.Arm.Attach(hardpoint, unit);
@@ -97,6 +110,7 @@ namespace MercatorStealthPods
             foreach (var k in Home.Keys.Where(k => k == null || k.disabled).ToList()) Home.Remove(k);
             foreach (var k in Refused.Keys.Where(k => k == null || k.disabled).ToList()) Refused.Remove(k);
             Gone.RemoveWhere(k => k == null);
+            RecoveryPilot.GuidedNow.RemoveWhere(k => k == null);
             var from = mother.GetComponent<Deck>()?.Bays.Where(b => b.Usable && b.Unit.ammo <= 0).OrderBy(b => Vector3.Distance(b.Unit.transform.position, drone.transform.position)).FirstOrDefault();
             Home[drone] = (mother, from?.Unit);
             GrabPoint.Fit(drone.transform);
@@ -131,16 +145,13 @@ namespace MercatorStealthPods
             if (Server && !Plugin.Recovery.Value) return "lands at a base, recovery is switched off";
             if (Damaged(drone)) return "is damaged and lands at a base";
             var deck = mother != null && !mother.disabled ? mother.GetComponent<Deck>() : null;
-            return deck == null || !deck.Bays.Any(b => b.Usable) || deck.Aboard >= deck.Capacity ? "lands at a base, there is no place left aboard" : null;
+            // (a bay whose arm is down for this very drone isn't taken: that is its own)
+            int others = deck == null ? 0 : deck.Aboard - (deck.Bays.Any(b => b.Usable && !b.Loading && b.Arm.Out && ReferenceEquals(b.Coming, drone)) ? 1 : 0);
+            return deck == null || !deck.Bays.Any(b => b.Usable) || others >= deck.Capacity ? "lands at a base, there is no place left aboard" : null;
         }
 
         /// <summary>What keeps a Mercator from taking a drone aboard just now, for its pilot; nothing if it can. By what everybody can see of it.</summary>
-        internal static string NotNow(Aircraft mother)
-        {
-            if (mother.radarAlt < 100f) return "FLY HIGHER THAN 100 M";
-            if (mother.speed < 85f) return "FLY FASTER THAN 310 KM/H";
-            return Mathf.Abs(Mathf.DeltaAngle(0f, mother.transform.eulerAngles.z)) > 32f || Mathf.Abs(mother.rb.linearVelocity.y) > 28f ? "FLY LEVEL" : "";
-        }
+        internal static string NotNow(Aircraft mother) => Snag(mother).what;
 
         /// <summary>Taken aboard: only a shell, until it is removed.</summary>
         internal static readonly HashSet<Aircraft> Gone = new HashSet<Aircraft>();
@@ -253,9 +264,7 @@ namespace MercatorStealthPods
             var l = new List<int> { PlaceMark };
             void Add(Unit drone, Bay bay, Vector3 at, bool leaving)
             {
-                var station = Station(bay);
-                if (station == null) return;
-                l.AddRange(new[] { unchecked((int)drone.persistentID.Id), Mother.weaponStations.IndexOf(station), station.Weapons.IndexOf(bay.Unit), Mathf.RoundToInt(at.x * 1000f), Mathf.RoundToInt(at.y * 1000f), Mathf.RoundToInt(at.z * 1000f), leaving ? 1 : 0 });
+                l.AddRange(new[] { unchecked((int)drone.persistentID.Id), bay.Id, Mathf.RoundToInt(at.x * 1000f), Mathf.RoundToInt(at.y * 1000f), Mathf.RoundToInt(at.z * 1000f), leaving ? 1 : 0 });
             }
             foreach (var c in Coming) if (c.Under(out var bay, out var at)) Add(c.Drone, bay, at, false);
             if (Flight.Of(Mother) is Flight flight)
@@ -267,15 +276,12 @@ namespace MercatorStealthPods
 
         private void Places(int[] s)
         {
-            for (int i = 1; i + 6 < s.Length; i += 7)
+            for (int i = 1; i + 5 < s.Length; i += 6)
             {
-                if (!UnitRegistry.TryGetUnit(new PersistentID { Id = unchecked((uint)s[i]) }, out var u) || u == null || s[i + 1] < 0 || s[i + 1] >= Mother.weaponStations.Count) continue;
-                var weapons = Mother.weaponStations[s[i + 1]].Weapons;
-                var bay = s[i + 2] >= 0 && s[i + 2] < weapons.Count ? Bays.FirstOrDefault(b => b.Unit == weapons[s[i + 2]]) : null;
-                if (bay == null) continue;
-                var at = new Vector3(s[i + 3], s[i + 4], s[i + 5]) / 1000f;
+                if (!UnitRegistry.TryGetUnit(new PersistentID { Id = unchecked((uint)s[i]) }, out var u) || u == null || !(Bays.FirstOrDefault(b => b.Id == s[i + 1]) is Bay bay)) continue;
+                var at = new Vector3(s[i + 2], s[i + 3], s[i + 4]) / 1000f;
                 float dt = 0f;
-                if (!_spots.TryGetValue(u, out var spot) || spot.Bay != bay) _spots[u] = spot = new Spot { Bay = bay, Rel = at, Weight = s[i + 6] == 1 ? 1f : 0f };     // one that is launched is there at once
+                if (!_spots.TryGetValue(u, out var spot) || spot.Bay != bay) _spots[u] = spot = new Spot { Bay = bay, Rel = at, Weight = s[i + 5] == 1 ? 1f : 0f };     // one that is launched is there at once
                 else dt = Time.time - spot.Time;
                 if (dt > 0.02f) spot.Pace = Vector3.ClampMagnitude(Vector3.Lerp(spot.Pace, (at - spot.At) / dt, 0.5f), 60f);
                 (spot.At, spot.Time) = (at, Time.time);
@@ -311,6 +317,10 @@ namespace MercatorStealthPods
             if (Mother == null) return;
             Bays.RemoveAll(b => b.Unit == null || b.Hardpoint.part == null);
             foreach (var b in Bays) if (b.Loading && b.Unit.ammo > 0) Clear(b);  // re-armed at a base meanwhile
+            if (Server) foreach (var b in Bays) if (b.Number > 0 && b.Loading && !b.Usable) { Flight.Of(Mother)?.Report($"{Who(b)} lost with its {b.Name}"); b.Number = 0; }
+            SortOnce();
+            Plan();
+            Hints();
             if (!Server || Mother.disabled) return;
             var t = Mother.transform;
             if (Mathf.Abs(Mathf.DeltaAngle(0f, t.eulerAngles.z)) > 32f || Mathf.Abs(Mother.rb.linearVelocity.y) > 28f || (!Far && Mother.gForce > 1.5f))
@@ -322,26 +332,36 @@ namespace MercatorStealthPods
             Coming.RemoveAll(c => !c.Alive);
             foreach (var lane in Lanes) Work(lane);
             TellPlaces();
+            TellTable();
+            GoAgain();
 
             if (Time.timeSinceLevelLoad < _check) return;
             _check = Time.timeSinceLevelLoad + 1f;
-            foreach (var b in Bays.Where(b => b.Loading && !b.Arm.Out && Time.timeSinceLevelLoad >= b.ReadyAt)) { Tell(Do.Ready, b); return; }
+            foreach (var b in Bays.Where(b => b.Loading && !b.Arm.Out && Time.timeSinceLevelLoad >= b.ReadyAt)) { Tell(Do.Ready, b, arg: Outfit(b.Came, b.Next)); return; }
             // an empty bay nobody is coming for is filled from the hold
-            if (Hold.Count > 0 && Hold.Min() <= Time.timeSinceLevelLoad)
+            if (Hold.Where(h => h.ReadyAt <= Time.timeSinceLevelLoad).OrderBy(h => h.Queued || h.Duty != null ? 0 : 1).ThenBy(h => h.ReadyAt).FirstOrDefault() is Stored ready)
             {
+                void Up(Bay to) { Hold.Remove(ready); (to.Number, to.Duty, to.Queued, to.SentAt) = (ready.Number, ready.Duty, ready.Queued, ready.SentAt); Tell(Do.OutOfHold, to, arg: Outfit(ready.Kind, ready.Next) | ready.Number << 24); }
                 var empty = Bays.Where(b => b.Pod == null && b.Free && b != ToBays.For && Shut(b)).ToList();
                 foreach (var b in Bays) if (!b.Free) b.EmptySince = Time.timeSinceLevelLoad;
                 var next = empty.FirstOrDefault(b => Time.timeSinceLevelLoad - b.EmptySince > 8f);
-                if (next != null && empty.Count > Coming.Count(c => Way(c.Drone, false))) { Hold.Remove(Hold.Min()); Tell(Do.OutOfHold, next); return; }
+                if (next != null && empty.Count > Coming.Count(c => Way(c.Drone, false))) { Up(next); return; }
                 // and one that can't be rearmed any more makes way for one that was: they change places
                 var spent = Bays.FirstOrDefault(b => b.Pod == null && b.Usable && b != ToBays.For && b.Loading && float.IsInfinity(b.ReadyAt) && !b.Arm.Out && Shut(b) && Time.timeSinceLevelLoad - b.Since > 8f);
                 if (spent != null)
                 {
-                    Hold.Remove(Hold.Min());
-                    Hold.Add(float.PositiveInfinity);
+                    Hold.Add(Put(spent));
                     Tell(Do.IntoHold, spent);
-                    Tell(Do.OutOfHold, spent);
+                    Up(spent);
+                    return;
                 }
+                // one that is to go out, and nobody in the bays is: it changes places with one that stays
+                if ((!ready.Queued && ready.Duty == null) || !Flying || NotNow(Mother) != "" || Bays.Any(b => b.Pod == null && b.Usable && (b.Queued || b.Duty != null) && (b.Loaded || Leaving(b)))) return;
+                var idle = Bays.Where(b => b.Pod == null && b.Usable && b != ToBays.For && (b.Loaded || b.Loading) && !b.Queued && b.Duty == null && !b.Arm.Out && Shut(b) && Time.timeSinceLevelLoad - b.Since > 8f).OrderBy(b => b.Loading ? 0 : 1).FirstOrDefault();
+                if (idle == null) return;
+                Hold.Add(Put(idle));
+                Tell(Do.IntoHold, idle);
+                Up(idle);
             }
         }
 
@@ -411,10 +431,13 @@ namespace MercatorStealthPods
             if (moved == null && free.Count > 0) return free[0];
             moved ??= move.FirstOrDefault();
             if (moved == null) return null;
-            Hold.Add(moved.Loading ? moved.ReadyAt : 0f);
+            Hold.Add(Put(moved));
             Tell(Do.IntoHold, moved);
             return moved;
         }
+
+        /// <summary>The drone in that bay, as it goes into the hold.</summary>
+        private static Stored Put(Bay bay) => new Stored { ReadyAt = bay.Loading ? bay.ReadyAt : 0f, Kind = bay.Loading ? bay.Came : bay.Kind, Next = bay.Loading ? bay.Next : "", Number = bay.Number > 0 ? bay.Number : bay.Planned, Duty = bay.Duty, Queued = bay.Queued, SentAt = bay.SentAt };
 
         /// <summary>The drone holds still under the arm: the clamp may close on it. Or open again.</summary>
         internal void Close(RecoveryPilot pilot) { if (LaneOf(pilot)?.For is Bay b) Tell(Do.Close, b, pilot.Drone); }
@@ -430,6 +453,40 @@ namespace MercatorStealthPods
         /// <summary>The pod's reload is used and its drone gone: away with it.</summary>
         internal void Drop(Bay bay) => Tell(Do.DropPod, bay);
 
+        private const int AtBase = 0x200;
+
+        /// <summary>The Mercator's own, whose Mercator was lost.</summary>
+        internal static void Adopt(Aircraft drone, Aircraft mother) => Home[drone] = (mother, null);
+
+        /// <summary>
+        /// The host, just before a base fills up what is missing: to the game a drone being rearmed is an empty place, and it would sell its pilot a
+        /// new one. Those aboard are made ready there, as what they are or are to be; those in the hold take the places that are free, and what
+        /// is left of them stays at the base, for what they cost.
+        /// </summary>
+        internal void AtTheBase()
+        {
+            int ready = 0;
+            foreach (var b in Bays.Where(b => b.Usable && b.Loading && b.Unit.ammo <= 0).ToList()) { Tell(Do.Ready, b, arg: Outfit(b.Came, b.Next) | AtBase); ready++; }
+            foreach (var h in Hold.OrderBy(h => h.ReadyAt).ToList())
+            {
+                if (!(Bays.FirstOrDefault(b => b.Pod == null && b.Free) is Bay to)) break;
+                Hold.Remove(h);
+                (to.Number, to.Duty) = (h.Number, h.Duty);
+                Tell(Do.OutOfHold, to, arg: Outfit(h.Kind, h.Next) | AtBase | h.Number << 24);
+                ready++;
+            }
+            float back = HoldWorth();
+            int left = Hold.Count;
+            Hold.Clear();
+            _tellTable = 0f;
+            if (Mother.Player != null && back > 0f) Mother.Player.AddAllocation(back);
+            if (ready + left > 0) Flight.Of(Mother)?.Report($"{(ready > 0 ? $"{ready} Hammerhead{(ready == 1 ? "" : "s")} made ready by the base" : "")}{(ready > 0 && left > 0 ? "; " : "")}{(left > 0 ? $"{left} from the hold stay{(left == 1 ? "s" : "")} here, {UnitConverter.ValueReading(back)} back" : "")}");
+        }
+        private float HoldWorth() => Hold.Sum(h => Hammerheads.Price(h.Kind));
+
+        /// <summary>What the game doesn't count when a Mercator is handed back: the drones that aren't ready, and those in the hold.</summary>
+        internal float Uncounted() => HoldWorth() + Bays.Where(b => b.Usable && b.Loading && b.Unit.ammo <= 0).Sum(b => Hammerheads.Price(b.Came != "" ? b.Came : b.Kind));
+
         /// <summary>Rearmed at a base: every place that got its drone back, or had it, has its supplies again.</summary>
         private void Restock(RearmEventArgs args)
         {
@@ -439,7 +496,7 @@ namespace MercatorStealthPods
                 if (b.Unit == null) continue;
                 var station = Station(b);
                 int s = station == null ? -1 : Mother.weaponStations.IndexOf(station);
-                if (s < 0 || args.Stations == null || s >= args.Stations.Length || args.Stations[s] < 0) continue;      // not enough money, or not enough left there
+                if (s < 0 || args.Stations == null || s >= args.Stations.Length || (args.Stations[s] < 0 && station!.Ammo < station.FullAmmo)) continue;      // not enough money, or not enough left there
                 any |= b.Supplies < b.Full;
                 b.Supplies = b.Full;
             }
@@ -464,13 +521,11 @@ namespace MercatorStealthPods
             Recovered++;
         }
 
-        private void Tell(Do what, Bay bay, Unit? drone = null)
+        private void Tell(Do what, Bay bay, Unit? drone = null, int arg = 0)
         {
-            var station = Station(bay);
-            int s = station == null ? -1 : Mother.weaponStations.IndexOf(station), w = station == null ? -1 : station.Weapons.IndexOf(bay.Unit);
-            Act(what, bay, drone);
-            if (s < 0) return;
-            Mother.RpcRearm(new RearmEventArgs { Rearmer = drone != null ? drone : Mother, Stations = new[] { Mark, (int)what, s, w } });
+            Act(what, bay, drone, arg);
+            Mother.RpcRearm(new RearmEventArgs { Rearmer = drone != null ? drone : Mother, Stations = new[] { Mark, (int)what, bay.Id, arg } });
+            if (what != Do.Close && what != Do.LetGo) _tellTable = 0f;
         }
 
         // ---------- every machine's part ----------
@@ -480,26 +535,35 @@ namespace MercatorStealthPods
             var deck = unit.GetComponent<Deck>();
             if (Flight.Told(unit, args)) return true;
             if (args.Stations != null && args.Stations.Length > 0 && args.Stations[0] == PlaceMark) { if (!Server && deck != null) deck.Places(args.Stations); return true; }
+            if (args.Stations != null && args.Stations.Length > 0 && args.Stations[0] == Disguise.Mark) { Disguise.Hear(args.Stations); return true; }
+            if (args.Stations != null && args.Stations.Length > 0 && args.Stations[0] == Flight.TextMark) { if (!Server && deck != null) deck.Report(Flight.Unpack(args.Stations)); return true; }
+            if (args.Stations != null && args.Stations.Length > 0 && args.Stations[0] == TableMark) { if (!Server && deck != null) deck.HearTable(args.Stations); return true; }
             if (args.Stations == null || args.Stations.Length != 4 || args.Stations[0] != Mark) { if (deck != null) deck.Restock(args); return false; }
             if (Server) return true;                                            // done already
-            if (deck == null || args.Stations[2] >= deck.Mother.weaponStations.Count) return true;
-            var weapons = deck.Mother.weaponStations[args.Stations[2]].Weapons;
-            var bay = args.Stations[3] < weapons.Count ? deck.Bays.FirstOrDefault(b => b.Unit == weapons[args.Stations[3]]) : null;
-            if (bay != null) deck.Act((Do)args.Stations[1], bay, args.Rearmer);
+            var bay = deck != null ? deck.Bays.FirstOrDefault(b => b.Id == args.Stations[2]) : null;
+            if (bay != null) deck!.Act((Do)args.Stations[1], bay, args.Rearmer, args.Stations[3]);
             return true;
         }
 
-        private void Act(Do what, Bay bay, Unit? drone)
+        private void Act(Do what, Bay bay, Unit? drone, int arg = 0)
         {
+            if (what == Do.Ready || what == Do.OutOfHold) Refit(bay, arg);
             var station = Station(bay);
             bay.Since = Time.timeSinceLevelLoad;
             switch (what)
             {
-                case Do.Lower: bay.Coming = drone; bay.Arm.Lower(); if (drone != null) GrabPoint.Fit(drone.transform).Set(true); Report("Hammerhead on approach: arrestor arm down"); break;
+                case Do.Lower: bay.Coming = drone; bay.Arm.Lower(); if (drone != null) GrabPoint.Fit(drone.transform).Set(true); Report($"{(Flight.Find(drone as Aircraft, out var its_, out var that) && its_.Mother == Mother ? $"Hammerhead {that.Number}" : "Hammerhead")} on approach: arrestor arm down"); break;
                 case Do.PutAway: bay.Arm.PutAway(); break;
                 case Do.Catch:
                     bay.Arm.CatchPoint(out var at, out var turn);
-                    if (drone != null) { (at, turn) = (drone.transform.position, drone.transform.rotation); KeepWatching(drone); TakeAway(drone); }
+                    (bay.Number, bay.Came, bay.Next, bay.Duty) = (0, bay.Kind, "", null);
+                    (bay.Queued, bay.SentAt) = (false, null);
+                    if (drone is Aircraft craft && Flight.Find(craft, out var of, out var its)) (bay.Number, bay.Came, bay.Next) = (of.Mother == Mother ? its.Number : Flight.Of(Mother)?.FreeNumber() ?? 0, its.Kind != "" ? its.Kind : bay.Kind, its.Next);
+                    // its own Mercator was lost: it stays what it was, and gets a number here
+                    else if (drone is Aircraft stray) (bay.Number, bay.Came) = (Flight.Of(Mother)?.FreeNumber() ?? 0, Flight.ClassOf(stray) is { Length: > 0 } was ? was : bay.Kind);
+                    if (drone is Aircraft guest && Flight.Find(guest, out var others, out var brought) && others.Mother != Mother) Flight.Of(Mother)?.Carry(bay.Number, brought.Kills);
+                    if (drone is Aircraft one && Flight.Find(one, out var hers, out var mine) && hers.Mother == Mother && mine.Again) bay.Duty = Duty.Of(mine);
+                    if (drone != null) { (at, turn) = (drone.transform.position, drone.transform.rotation); KeepWatching(drone); RunDown.Take(drone, bay.Arm.Clamp); Scars.Put(drone, bay.Unit); TakeAway(drone); }
                     bay.Loading = true;
                     bool stocked = bay.Supplies > 0;
                     if (stocked) bay.Supplies--;
@@ -507,39 +571,49 @@ namespace MercatorStealthPods
                     bay.Weight = bay.Unit.definition.unitPrefab.GetComponent<Unit>().GetPrefabMass();
                     bay.Hardpoint.ModifyMass(bay.Weight);
                     bay.Arm.Catch(at, turn);
-                    Report(!stocked ? "Hammerhead recovered; nothing left to rearm it with: rearm at a base"
-                         : bay.Pod != null ? "Hammerhead back in its pod, rearming with the pod's supplies"
-                         : $"Hammerhead recovered, rearming; {Left(bay)}");
+                    Report(!stocked ? $"{Who(bay)} recovered; nothing left to rearm it with: rearm at a base"
+                         : bay.Pod != null ? $"{Who(bay)} back in its pod, rearming with the pod's supplies"
+                         : $"{Who(bay)} recovered, rearming; {Left(bay)}");
                     break;
                 case Do.Ready:
                     Clear(bay);
                     bay.Unit.Rearm(1, station!);
                     Count(station);
-                    Report($"Hammerhead rearmed and ready ({station?.WeaponInfo.weaponName}); {(Supplies > 0 ? $"{Supplies} reload{(Supplies == 1 ? "" : "s")} left aboard" : "that was the last reload")}");
+                    string wanted = (arg & Poor) != 0 ? $", not enough money for a {Hammerheads.ShortName(Hammerheads.KeyAt(arg >> 16 & 0xFF))}" : bay.Came != bay.Kind && bay.Came != "" ? $", was {Hammerheads.ShortName(bay.Came)}" : "";
+                    (bay.Came, bay.Next) = ("", "");
+                    if ((arg & AtBase) != 0) break;                             // (the base says so for all of them)
+                    Report($"{Who(bay)} rearmed and ready ({station?.WeaponInfo.weaponName}{wanted}); {(Supplies > 0 ? $"{Supplies} reload{(Supplies == 1 ? "" : "s")} left aboard" : "that was the last reload")}");
                     break;
                 case Do.Close: bay.Arm.Close(drone); break;
                 case Do.LetGo: bay.Arm.LetGo(); break;
+                case Do.Launch: Go(bay, station, arg == 1); break;
                 case Do.DropPod: if (bay.Pod != null) { bay.Pod.LetGo(); Report("Empty stealth pod released"); } break;
                 case Do.IntoHold:
+                    string stowed = Who(bay);
                     if (bay.Loading) { Clear(bay); bay.Unit.gameObject.SetActive(false); }
                     else bay.Unit.ForceRemoval();
+                    (bay.Number, bay.Planned, bay.Came, bay.Next, bay.Duty) = (0, 0, "", "", null);
+                    (bay.Queued, bay.SentAt) = (false, null);
                     Count(station);
-                    Report("Hammerhead moved to the hold");
+                    Report($"{stowed} moved to the hold");
                     break;
                 case Do.OutOfHold:
                     bay.Unit.Rearm(1, station!);
                     Count(station);
-                    Report($"Hammerhead brought up from the hold ({station?.WeaponInfo.weaponName})");
+                    if ((arg >> 24 & 0x7F) is int up && up > 0) bay.Number = up;
+                    if ((arg & AtBase) == 0) Report($"{Who(bay)} brought up from the hold ({station?.WeaponInfo.weaponName})");
                     break;
             }
         }
 
+        private static string Who(Bay bay) => bay.Number > 0 || bay.Planned > 0 ? $"Hammerhead {(bay.Number > 0 ? bay.Number : bay.Planned)}" : "Hammerhead";
         private static string Left(Bay bay) => bay.Supplies == 0 ? $"none left in this {bay.Name}" : $"{bay.Supplies} left in this {bay.Name}";
 
         private static void Clear(Bay bay)
         {
             if (!bay.Loading) return;
             bay.Loading = false;
+            Scars.Clear(bay.Unit);
             bay.Hardpoint.ModifyMass(-bay.Weight);
         }
 
@@ -596,8 +670,28 @@ namespace MercatorStealthPods
 
         internal void Report(string text)
         {
-            if (SceneSingleton<CombatHUD>.i != null && SceneSingleton<CombatHUD>.i.aircraft == Mother && SceneSingleton<AircraftActionsReport>.i != null)
-                SceneSingleton<AircraftActionsReport>.i.ReportText(text, 4f);
+            if (text == "" || SceneSingleton<CombatHUD>.i == null || SceneSingleton<CombatHUD>.i.aircraft != Mother) return;
+            if (SceneSingleton<AircraftActionsReport>.i != null) SceneSingleton<AircraftActionsReport>.i.ReportText(text, 4f);
+            Wheel.Say(text);                                                    // over the map and from outside that can't be seen
+        }
+    }
+
+    /// <summary>A base fills up a Mercator: its own drones first, that it has already.</summary>
+    [HarmonyPatch(typeof(Rearmer), nameof(Rearmer.ProcessRearmRequest))]
+    internal static class BaseRearmPatch
+    {
+        private static void Prefix(Unit unitToRearm) { if (Deck.Server && unitToRearm != null && !unitToRearm.disabled && unitToRearm.TryGetComponent<Deck>(out var deck)) deck.AtTheBase(); }
+    }
+
+    /// <summary>A Mercator is handed back at a base: what is aboard is paid back, also what isn't ready.</summary>
+    [HarmonyPatch(typeof(WeaponManager), nameof(WeaponManager.ReturnWeapons))]
+    internal static class HandedBackPatch
+    {
+        private static readonly AccessTools.FieldRef<WeaponManager, Aircraft> Of = AccessTools.FieldRefAccess<WeaponManager, Aircraft>("aircraft");
+        private static void Prefix(WeaponManager __instance)
+        {
+            var a = Of(__instance);
+            if (Deck.Server && a != null && a.Player != null && a.TryGetComponent<Deck>(out var deck) && deck.Uncounted() is float worth && worth > 0f) a.Player.AddAllocation(worth);
         }
     }
 
@@ -629,6 +723,7 @@ namespace MercatorStealthPods
 
         private static void Prefix(Pilot __instance, ref PilotBaseState state)
         {
+            if ((state is AIPilotTransportState || state is AIPilotCombatModes) && CarrierPilot.Takes(__instance.aircraft)) { state = new CarrierPilot(); return; }      // one of the computer's
             if (!(state is AIPilotLandingState) || __instance.aircraft == null) return;
             if (Flight.Keep(__instance.aircraft, out var keep)) { state = keep; return; }
             var deck = Deck.For_(__instance.aircraft);
@@ -651,6 +746,9 @@ namespace MercatorStealthPods
             Deck.Line(__instance, Blocked);
             var loaded = __instance.Weapons.Where(w => w != null && w.ammo > 0).ToList();
             if (owner!.LocalSim && loaded.Count > 0 && loaded.All(Blocked)) { deck.Report("Hammerhead coming aboard: wait to launch"); return false; }
+            if (Deck.Server) deck.ByHand();
+            // (on its way out from now on: an order can still reach it)
+            if ((loaded.FirstOrDefault(w => !Blocked(w)) ?? loaded.FirstOrDefault()) is Weapon goes && deck.Bays.FirstOrDefault(b => b.Unit == goes) is Deck.Bay its) its.Since = Time.timeSinceLevelLoad;
             // launched at a target: that is its first order
             if (Deck.Server && loaded.FirstOrDefault(w => !Blocked(w)) is Weapon first) { if (target != null && target.NetworkHQ != owner.NetworkHQ) Flight.FiredAt[first] = target; else Flight.FiredAt.Remove(first); }
             return true;

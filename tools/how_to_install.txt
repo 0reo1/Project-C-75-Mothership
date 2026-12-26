@@ -19,6 +19,7 @@ C-75 MOTHERSHIP {version}: HOW TO INSTALL
    Then choose the C-75 Mercator. Its loadout screen has "Wingtip Stealth Pods" and
    "Inner Wing Stealth Pods". Only a few airbases have the C-75. In the mission
    "Free Flight - Heartland" those are North Boscali Airbase and Agrapol Airbase.
+   The quickest way to try it: the single-player mission "C-75 Mothership".
 
 The first time, the game may show a notice, "Engine and Systems Update - Impact on Modding",
 with some files marked in red. Close it, and don't delete those files: they load the mod.

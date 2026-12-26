@@ -47,7 +47,7 @@ namespace MercatorStealthPods
         private Transform _frame = null!;                               // what the mount hangs on
         private Vector3 _place, _velocity, _off;
         private float _at, _made, _settled = -1f;
-        private readonly List<(MeshRenderer r, Mesh mesh, Matrix4x4 before, bool any)> _drawn = new List<(MeshRenderer, Mesh, Matrix4x4, bool)>();
+        private readonly List<(MeshRenderer r, MeshFilter of, Matrix4x4 before, bool any)> _drawn = new List<(MeshRenderer, MeshFilter, Matrix4x4, bool)>();
         private readonly List<Material> _materials = new List<Material>();
         private MaterialPropertyBlock _block = null!;
 
@@ -71,10 +71,14 @@ namespace MercatorStealthPods
             _block = new MaterialPropertyBlock();
             foreach (var r in GetComponentsInChildren<MeshRenderer>())
                 if (r.enabled && r.sharedMaterial != null && r.sharedMaterial != GameAssets.i.LoDMat && r.TryGetComponent<MeshFilter>(out var f) && f.sharedMesh != null)
-                {
-                    r.forceRenderingOff = true;
-                    _drawn.Add((r, f.sharedMesh, default, false));
-                }
+                    Add(r, f);
+        }
+
+        /// <summary>One more thing on it that is drawn with it: what is put on it in the same moment, too (its markings).</summary>
+        internal void Add(MeshRenderer r, MeshFilter of)
+        {
+            r.forceRenderingOff = true;
+            _drawn.Add((r, of, default, false));
         }
 
         private void LateUpdate()
@@ -100,8 +104,9 @@ namespace MercatorStealthPods
             var move = Matrix4x4.Translate(Off);
             for (int i = 0; i < _drawn.Count; i++)
             {
-                var (r, mesh, before, any) = _drawn[i];
-                if (r == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
+                var (r, of, before, any) = _drawn[i];
+                var mesh = of != null ? of.sharedMesh : null;
+                if (r == null || mesh == null || !r.enabled || !r.gameObject.activeInHierarchy) continue;
                 var now = move * r.localToWorldMatrix;
                 r.GetSharedMaterials(_materials);
                 r.GetPropertyBlock(_block);
@@ -116,7 +121,7 @@ namespace MercatorStealthPods
                     };
                     Graphics.RenderMesh(with, mesh, m, now, any ? before : now);
                 }
-                _drawn[i] = (r, mesh, now, true);
+                _drawn[i] = (r, of!, now, true);
             }
         }
 

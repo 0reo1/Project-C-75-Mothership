@@ -15,12 +15,13 @@ namespace MercatorStealthPods
         internal static int Saves;
         /// <summary>The self-test leaves some without it, to compare.</summary>
         internal static readonly HashSet<Aircraft> Without = new HashSet<Aircraft>();
-        private const float Room = 22f, Pull = 8f;                              // metres it must keep; g it can count on at speed
+        internal static bool Busy(Aircraft craft) => Watched.TryGetValue(craft, out var w) && w.Up;
+        private const float Room = 22f, Pull = 8f, Wide = 9f;                              // metres it must keep; g it can count on at speed
 
         internal static bool Up(Aircraft craft, out GlobalPosition to)
         {
             to = default;
-            if (!Plugin.Guard.Value || craft == null || Without.Contains(craft) || craft.rb == null || !Flight.Find(craft, out _, out _) || craft.pilots[0]?.currentState is AIPilotLandingState) return false;
+            if (!Plugin.Guard.Value || craft == null || Without.Contains(craft) || craft.rb == null || !Flight.Find(craft, out _, out _) || (craft.pilots[0]?.currentState is AIPilotLandingState && craft.gearState != LandingGear.GearState.LockedRetracted)) return false;      // (with its wheels out it is to go down)
             if (!Watched.TryGetValue(craft, out var w))
             {
                 foreach (var k in Watched.Keys.Where(k => k == null || k.disabled).ToList()) Watched.Remove(k);
@@ -58,7 +59,10 @@ namespace MercatorStealthPods
             for (float t = 0f; t < end; t += dt)
             {
                 if (t > wait) path = Mathf.Min(path + turn * dt, 0.6f);
-                at += (ahead * Mathf.Cos(path) + Vector3.up * Mathf.Sin(path)) * (speed * dt);
+                var step = (ahead * Mathf.Cos(path) + Vector3.up * Mathf.Sin(path)) * (speed * dt);
+                // (a mast or a radar on a hill is narrower than one step)
+                if (Physics.SphereCast(at, Wide, step, out _, step.magnitude, (int)PhysicsLayers.StaticsMask)) return true;
+                at += step;
                 if (Physics.Raycast(at + Vector3.up * 1500f, Vector3.down, out var hit, 1500f + room, (int)PhysicsLayers.StaticsMask | (int)PhysicsLayers.WaterMask) || at.y - Datum.LocalSeaY < room) return true;
             }
             return false;

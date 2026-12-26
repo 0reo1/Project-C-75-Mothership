@@ -5,7 +5,7 @@ each under its own licence below:
     BepInEx 5.4.23.6              MIT          https://github.com/BepInEx/BepInEx
     UnityDoorstop 4.6.0           LGPL 2.1     https://github.com/NeighTools/UnityDoorstop   (winhttp.dll)
     HarmonyX 2.9.0                MIT          https://github.com/BepInEx/HarmonyX
-    MonoMod 21.12.13.1            MIT          https://github.com/MonoMod/MonoMod
+    MonoMod 22.1.29.1             MIT          https://github.com/MonoMod/MonoMod
     Mono.Cecil 0.10.4             MIT          https://github.com/jbevain/cecil
 
 The source code of UnityDoorstop 4.6.0 is at https://github.com/NeighTools/UnityDoorstop/tree/v4.6.0. You may replace

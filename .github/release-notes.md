@@ -1,7 +1,7 @@
 ## Which file do I need?
 
 - **New to mods:** `C-75-Mothership.zip`. It has everything in it. Drag all of it into the game's folder, next to `NuclearOption.exe`.
-- **Using NOMM, or BepInEx 5 is already there:** `MercatorStealthPods.dll`. In NOMM, add it with *Add From Files*. By hand, put it into `BepInEx/plugins`.
+- **Using NOMM, or BepInEx 5 is already there:** `MercatorStealthPods.dll`. NOMM also has the mod in its own list, as *C-75 Mothership*; a file you downloaded goes in with *Add From Files*. Without NOMM, put it into `BepInEx/plugins`.
 
 The first time, the game may show a notice about mods with some files marked in red. Close it and don't delete those files: they load the mod.
 

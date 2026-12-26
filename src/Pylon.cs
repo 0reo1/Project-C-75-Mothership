@@ -57,9 +57,11 @@ namespace MercatorStealthPods
             var uv = points.Select(v => u0 + patch * (dx * (v.x + Mathf.Sign(v.x) * (top - v.y)) + dz * v.z)).ToArray();
 
             var mesh = new Mesh { name = "Mercator pod pylon", hideFlags = HideFlags.DontUnloadUnusedAsset };
+            var tris = shape.tris.ToList();
+            Close(ref points, ref uv, tris);
             mesh.vertices = points;
             mesh.uv = uv;
-            mesh.triangles = shape.tris;
+            mesh.triangles = tris.ToArray();
             mesh.RecalculateNormals();
             mesh.RecalculateTangents();
             mesh.RecalculateBounds();
@@ -71,6 +73,28 @@ namespace MercatorStealthPods
             go.transform.SetParent(Shelf(), false);
             note = $"pylon from {filter.sharedMesh.name}, {width:0.00} x {top - bottom:0.00} x {front - back:0.00} m, painted from {skin.name} ({skin.sharedMaterials[0].name}), whose underside is {low - at.y:0.00} m over the pod's origin";
             return go;
+        }
+
+        /// <summary>The bomber's pylon is open where its wing covers it. The outer pod's stands out ahead of the wing: one could look into it from above.</summary>
+        private static void Close(ref Vector3[] points, ref Vector2[] uv, List<int> tris)
+        {
+            // the edges that only one triangle has, by place: the same corner may be there several times
+            var place = new Dictionary<Vector3Int, int>();
+            var at = points.Select((p, i) => { var k = Vector3Int.RoundToInt(p * 2000f); if (!place.TryGetValue(k, out int first)) place[k] = first = i; return first; }).ToArray();
+            var edges = new Dictionary<(int, int), int>();
+            for (int i = 0; i < tris.Count; i += 3)
+                for (int k = 0; k < 3; k++) { var e = (at[tris[i + k]], at[tris[i + (k + 1) % 3]]); edges[e] = edges.TryGetValue(e, out int n) ? n + 1 : 1; }
+            var open = edges.Keys.Where(e => e.Item1 != e.Item2 && !edges.ContainsKey((e.Item2, e.Item1))).ToList();
+            if (open.Count < 3) return;
+            var p2 = points.ToList(); var uv2 = uv.ToList();
+            int Add(Vector3 p, Vector2 t) { p2.Add(p); uv2.Add(t); return p2.Count - 1; }
+            Vector3 mid = Vector3.zero; Vector2 midUv = Vector2.zero;
+            foreach (var (a, _) in open) { mid += points[a] / open.Count; midUv += uv[a] / open.Count; }
+            int centre = Add(mid, midUv);
+            var own = new Dictionary<int, int>();                                              // corners of its own: a hard edge
+            int Own(int i, Vector3[] p, Vector2[] t) => own.TryGetValue(i, out int k) ? k : own[i] = Add(p[i], t[i]);
+            foreach (var (a, b) in open) tris.AddRange(new[] { Own(b, points, uv), Own(a, points, uv), centre });
+            (points, uv) = (p2.ToArray(), uv2.ToArray());
         }
 
         private static Transform Shelf()

@@ -1,0 +1,494 @@
+{
+ "folder": "takes",
+ "sounds": "sounds",
+ "rate": 24,
+ "bpm": 120,
+ "width": 3840,
+ "height": 1600,
+ "loudness": -14,
+ "scene": -60,
+ "quality": 17,
+ "room": 0.0,
+ "look": {
+  "contrast": 0.12,
+  "colour": 0.98,
+  "warm": 0.0,
+  "grain": 0.012
+ },
+ "music": {
+  "take": "song",
+  "from": 0.0,
+  "beat": 0.0,
+  "gain": 0.0,
+  "way": [
+   [
+    0,
+    0
+   ],
+   [
+    162,
+    0
+   ]
+  ]
+ },
+ "pieces": [
+  {
+   "take": "rise_far",
+   "beats": 8,
+   "from": 1.9,
+   "sound": false,
+   "speed": 1.45,
+   "y": 0.1,
+   "zoom": [
+    1.0,
+    1.07
+   ],
+   "in": 1.2
+  },
+  {
+   "take": "rise_close",
+   "beats": 4,
+   "from": 0.8,
+   "sound": false,
+   "y": -0.35,
+   "speed": 1.05
+  },
+  {
+   "take": "ridge",
+   "beats": 4,
+   "from": 2.35,
+   "sound": false,
+   "y": 0.0,
+   "speed": 1.15
+  },
+  {
+   "take": "orders",
+   "beats": 7.0,
+   "from": 1.0,
+   "sound": false,
+   "y": -0.2,
+   "zoom": [
+    1.0,
+    1.05
+   ]
+  },
+  {
+   "take": "orders",
+   "beats": 4,
+   "from": 5.0,
+   "sound": false,
+   "y": -0.2,
+   "zoom": [
+    1.05,
+    1.08
+   ]
+  },
+  {
+   "take": "door_in",
+   "beats": 5.0,
+   "from": 0.62,
+   "sound": false,
+   "y": 0.0,
+   "zoom": 1.08,
+   "look": {
+    "light": 0.08
+   }
+  },
+  {
+   "take": "drop_front",
+   "beats": 4,
+   "from": 2.4,
+   "sound": false,
+   "y": -1.0,
+   "zoom": [
+    1.0,
+    1.02
+   ]
+  },
+  {
+   "take": "drop_down",
+   "beats": 3.0,
+   "from": 4.1,
+   "sound": false,
+   "y": 0.0
+  },
+  {
+   "take": "hive_go",
+   "beats": 3.0,
+   "from": 0.85,
+   "sound": false,
+   "y": -0.35,
+   "speed": 1.08,
+   "zoom": [
+    1.0,
+    1.05
+   ]
+  },
+  {
+   "take": "parade_go",
+   "beats": 6,
+   "from": 0.85,
+   "sound": false,
+   "y": -0.15,
+   "speed": [
+    [
+     0,
+     1.6
+    ],
+    [
+     0.8,
+     1.25
+    ],
+    [
+     1.6,
+     0.9
+    ]
+   ]
+  },
+  {
+   "take": "peel_side",
+   "beats": 4,
+   "from": 1.1,
+   "sound": false,
+   "y": 0.5,
+   "speed": 1.2
+  },
+  {
+   "take": "dive",
+   "beats": 4,
+   "from": 1.3,
+   "sound": false,
+   "y": 0.0,
+   "x": 0.6,
+   "zoom": [
+    1.14,
+    1.18
+   ]
+  },
+  {
+   "take": "column",
+   "beats": 3.0,
+   "from": 5.4,
+   "sound": false,
+   "y": 0.4,
+   "zoom": 1.12,
+   "look": {
+    "warm": 0.1,
+    "colour": 1.0
+   }
+  },
+  {
+   "take": "wasp_nose_1",
+   "beats": 1.5,
+   "from": 1.76,
+   "sound": false,
+   "y": 0.1,
+   "zoom": [
+    1.0,
+    1.35
+   ],
+   "look": {
+    "warm": 0.1,
+    "colour": 1.0
+   }
+  },
+  {
+   "take": "force_road",
+   "beats": 4.5,
+   "from": 4.45,
+   "sound": false,
+   "y": 0.1,
+   "zoom": [
+    1.2,
+    1.26
+   ],
+   "punch": 0.05,
+   "look": {
+    "warm": 0.1,
+    "colour": 1.0
+   }
+  },
+  {
+   "take": "force_low",
+   "beats": 7.0,
+   "from": 2.62,
+   "sound": false,
+   "y": 0.2,
+   "x": 0.6,
+   "zoom": [
+    1.12,
+    1.2
+   ],
+   "look": {
+    "warm": 0.1,
+    "colour": 1.0
+   }
+  },
+  {
+   "take": "force_road",
+   "beats": 2.3333333333333335,
+   "from": 7.38,
+   "sound": false,
+   "y": 0.1,
+   "zoom": [
+    1.24,
+    1.28
+   ],
+   "look": {
+    "warm": 0.1,
+    "colour": 1.0
+   }
+  },
+  {
+   "take": "face_ours",
+   "beats": 5.0,
+   "from": 0.5,
+   "sound": false,
+   "y": 0.0,
+   "look": {
+    "light": 0.25
+   }
+  },
+  {
+   "take": "face_theirs",
+   "beats": 4.666666666666667,
+   "from": 0.0,
+   "sound": false,
+   "y": 0.0,
+   "zoom": [
+    1.0,
+    1.1
+   ]
+  },
+  {
+   "take": "enemy_drop",
+   "beats": 4,
+   "from": 2.9,
+   "sound": false,
+   "y": -0.05,
+   "speed": 1.15
+  },
+  {
+   "take": "classes",
+   "beats": 2,
+   "from": 0.36,
+   "sound": false,
+   "y": -0.2,
+   "zoom": [
+    1.02,
+    1.05
+   ]
+  },
+  {
+   "take": "home_arrive",
+   "beats": 3.0,
+   "from": 10.2,
+   "sound": false,
+   "y": -0.3,
+   "speed": 2.3
+  },
+  {
+   "take": "home_shoulder",
+   "beats": 2.5,
+   "from": 4.0,
+   "sound": false,
+   "y": 0.35
+  },
+  {
+   "take": "home_slide",
+   "beats": 2,
+   "from": 4.9,
+   "sound": false,
+   "y": -0.3,
+   "x": 1.0,
+   "zoom": 1.34,
+   "speed": 1.3
+  },
+  {
+   "take": "home_clamp",
+   "beats": 4.5,
+   "from": 0.6,
+   "sound": false,
+   "y": 0.0
+  },
+  {
+   "take": "home_face",
+   "beats": 5.5,
+   "from": 1.15,
+   "sound": false,
+   "y": 0.0,
+   "speed": [
+    [
+     0,
+     1.45
+    ],
+    [
+     1.1,
+     1.6
+    ],
+    [
+     1.6,
+     2.25
+    ]
+   ]
+  },
+  {
+   "take": "home_in",
+   "beats": 3.5,
+   "from": 5.7,
+   "sound": false,
+   "y": 0.0,
+   "zoom": 1.08,
+   "speed": 1.25
+  },
+  {
+   "take": "home_shut",
+   "beats": 3.0,
+   "from": 2.4,
+   "sound": false,
+   "y": 0.0,
+   "speed": 1.25
+  },
+  {
+   "take": "classes",
+   "beats": 9.5,
+   "from": 1.54,
+   "sound": false,
+   "y": -0.2,
+   "zoom": [
+    1.02,
+    1.1
+   ]
+  },
+  {
+   "take": "list",
+   "beats": 4.5,
+   "from": 0.95,
+   "sound": false,
+   "y": -0.4,
+   "x": -0.5,
+   "zoom": [
+    1.24,
+    1.28
+   ],
+   "speed": 1.13
+  },
+  {
+   "take": "again",
+   "beats": 6,
+   "from": 0.6,
+   "sound": false,
+   "y": 0.0,
+   "speed": [
+    [
+     0,
+     1.1
+    ],
+    [
+     1.6,
+     1.1
+    ],
+    [
+     2.2,
+     1.35
+    ]
+   ]
+  },
+  {
+   "take": "strike_one",
+   "beats": 12,
+   "from": 0.6762499999999996,
+   "sound": false,
+   "y": 0.0,
+   "speed": [
+    [
+     0,
+     1.3
+    ],
+    [
+     0.9,
+     1.3
+    ],
+    [
+     1.25,
+     2.45
+    ],
+    [
+     2.2,
+     2.45
+    ],
+    [
+     2.6,
+     1.05
+    ],
+    [
+     6,
+     1.05
+    ]
+   ]
+  },
+  {
+   "take": "end_side",
+   "beats": 6,
+   "from": 0.6,
+   "sound": false,
+   "y": 0.0
+  },
+  {
+   "beats": 10
+  }
+ ],
+ "texts": [
+  {
+   "beat": 2.2,
+   "beats": 5.0,
+   "title": "A MOD FOR NUCLEAR OPTION",
+   "kind": "card",
+   "size": 92,
+   "space": 24,
+   "y": 0.82,
+   "shade": 0.3
+  },
+  {
+   "beat": 152.05,
+   "beats": 9.4,
+   "title": "C-75 MOTHERSHIP",
+   "text": "UPDATE 1.2\nSix new classes. AI motherships. A mission of its own.\nFree on NOMM and GitHub",
+   "kind": "end",
+   "y": 0.36,
+   "size": 200,
+   "small": 1.7
+  },
+  {
+   "beat": 98.2,
+   "beats": 3.6,
+   "title": "RECOVER",
+   "kind": "card",
+   "size": 112,
+   "space": 32,
+   "y": 0.87,
+   "shade": 0.45
+  },
+  {
+   "beat": 116.4,
+   "beats": 4.8,
+   "title": "REARM",
+   "kind": "card",
+   "size": 112,
+   "space": 32,
+   "y": 0.93,
+   "shade": 0.45
+  },
+  {
+   "beat": 129.0,
+   "beats": 3.8,
+   "title": "RELAUNCH",
+   "kind": "card",
+   "size": 112,
+   "space": 32,
+   "y": 0.87,
+   "shade": 0.45
+  }
+ ],
+ "effects": []
+}

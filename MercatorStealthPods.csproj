@@ -5,7 +5,7 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>MercatorStealthPods</AssemblyName>
     <RootNamespace>MercatorStealthPods</RootNamespace>
-    <Version>1.1.1</Version>
+    <Version>1.2.0</Version>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -20,10 +20,13 @@
     <EmbeddedResource Include="src\arm_base.jpg" LogicalName="arm_base.jpg" />
     <EmbeddedResource Include="src\arm_normal.jpg" LogicalName="arm_normal.jpg" />
     <EmbeddedResource Include="src\arm_surface.jpg" LogicalName="arm_surface.jpg" />
+    <EmbeddedResource Include="src\marks.png" LogicalName="marks.png" />
     <EmbeddedResource Include="src\pod.bin" LogicalName="pod.bin" />
     <EmbeddedResource Include="src\pod_normal.png" LogicalName="pod_normal.png" />
     <EmbeddedResource Include="src\pod_surface.jpg" LogicalName="pod_surface.jpg" />
     <EmbeddedResource Include="src\wheel.png" LogicalName="wheel.png" />
+    <EmbeddedResource Include="src\showcase.json" LogicalName="showcase.json" />
+    <EmbeddedResource Include="src\showcase.jpg" LogicalName="showcase.jpg" />
     <Reference Include="$(Managed)\Assembly-CSharp.dll" Private="false" />
     <Reference Include="$(Managed)\Mirage.dll" Private="false" />
     <Reference Include="$(Managed)\Rewired_Core.dll" Private="false" />

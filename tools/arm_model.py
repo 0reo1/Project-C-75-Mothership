@@ -6,7 +6,7 @@
 Every solid is laid flat as it is made: its side is a strip (round it, along it), its ends are cut out as they are. tools/arm_skin.py puts
 all of these on one texture, paints it, and writes the texture coordinates; run this file, it calls the other.
 
-Pieces: beam (fixed to the bay's ceiling, in the hardpoint's frame), pod_beam (the same in a wing pod), boom, stage, wrist, barrel, rod (their +z runs down the
+Pieces: beam (bolted under the rails of the bay's frame, in the hardpoint's frame), pod_beam (the same in a wing pod), boom, stage, wrist, barrel, rod (their +z runs down the
 arm), the clamp's head (hangs level), jaw, jack, jackrod (two of each); on the drone's back the grab point: grab_fairing, grab_door_l, grab_door_r, grab_mast.
 RecoveryArm.cs and GrabPoint.cs put them together. drone_back.npz is the skin of the drone's back there (triangles and their
 texture coordinates): the fairing grows out of it, and its paint and panel lines run on over it.
@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 PIVOT = (2.6, 3.6)            # y, z of the boom's hinge
+RAIL = 3.085                  # under the top rails of the drop bay's frame
 RAM_TOP = (2.82, -0.2)        # y, z of the rams' upper pins
 RAM_X, RAM_AT = 0.27, 1.8     # sideways, and how far down the boom they hold it
 PAINT, STEEL, CHROME, RUBBER, BRONZE, WHITE, SKIN, BLACK = range(8)
@@ -143,6 +144,15 @@ def beam():
     top, z0, z1 = 3.02, -.55, 4.05
     i_section = [(-.17, top), (.17, top), (.17, top - .022), (.02, top - .034), (.02, top - .126), (.13, top - .138), (.13, top - .16), (-.13, top - .16), (-.13, top - .138), (-.02, top - .126), (-.02, top - .034), (-.17, top - .022)]
     plate(p, i_section, z0, z1, PAINT, "xy", .003)
+    # three bars across the bay carry it: they are bolted under the inner flanges of the frame's top rails (1.41 to 1.55 m to the side, 3.086 up, the
+    # same in all four bays and on both sides of each)
+    for z in (z0 + .16, 1.62, z1 - .16):
+        plate(p, rounded(RAIL - top, .11, .012, 4, ((RAIL + top) / 2, z)), -1.52, 1.52, PAINT, "yz", .003)
+        for s in (-1, 1):
+            plate(p, rounded(.12, .2, .012, 4, (s * 1.462, z)), top - .008, top, STEEL, "xz", .002)
+            for dx, dz in ((-.03, -.032), (.03, -.032), (-.03, .032), (.03, .032)): bolt(p, (s * 1.462 + dx, top - .008, z + dz), (0, -1, 0), .009)
+            plate(p, [(s * .165, top - .003), (s * .33, top - .003), (s * .33, top - .02), (s * .165, top - .06)][::s], z - .008, z + .008, PAINT, "xy", .002)     # a knee each side
+            for dz in (-.034, .034): bolt(p, (s * .14, top - .022, z + dz), (0, -1, 0), .009)
     for z in np.arange(z0 + .25, z1 - .1, .47):                                       # web stiffeners, bolts in both flanges
         for s in (-1, 1):
             plate(p, [(s * .021, top - .032), (s * .15, top - .026), (s * .118, top - .136), (s * .021, top - .128)][::s], z - .006, z + .006, PAINT, "xy", .002)
@@ -179,19 +189,28 @@ POD_PIVOT = (2.42, 3.6)       # a wing pod's roof slopes down ahead: the hinge i
 
 
 def pod_beam():
-    """What holds the arm in a wing pod: two plates on its roof instead of the beam."""
+    """What holds the arm in a wing pod: a box and two plates on its roof instead of the beam."""
     p = Piece(); py, pz = POD_PIVOT; ry, rz = RAM_TOP
     plate(p, rounded(.46, .56, .03, 4, (0, pz)), 2.55, 2.6, PAINT, "xz", .004)
+    # the box between the hinge's plate and the roof, which slopes down ahead; its walls end inside the shell (5.5 cm)
+    roof = lambda z: np.interp(z, [3.3, 3.45, 3.6, 3.75, 3.87], [2.825, 2.803, 2.779, 2.753, 2.732])
+    a, b = pz - .245, pz + .245; line = np.linspace(a, b, 5)
+    for s in (-1, 1):
+        plate(p, [(2.596, a), (2.596, b)] + [(roof(z) + .025, z) for z in line[::-1]], s * .17 - .012, s * .17 + .012, PAINT)
+        plate(p, [(roof(z) - .012, z) for z in line] + [(roof(z) + .008, z) for z in line[::-1]], min(s * .178, s * .25), max(s * .178, s * .25), PAINT, bevel=.002)
+        for z in (-.18, -.06, .06, .18): bolt(p, (s * .216, roof(pz + z) - .012, pz + z), (0, -1, 0), .010)
+        for z in (-.12, .12): plate(p, [(s * .18, 2.602), (s * .222, 2.602), (s * .222, 2.61), (s * .19, roof(pz + z) - .012), (s * .18, roof(pz + z) - .012)][::s], pz + z - .006, pz + z + .006, PAINT, "xy", .002)
+    for z in (a + .02, b - .02): plate(p, [(-.16, 2.596), (.16, 2.596), (.16, roof(z) + .02), (-.16, roof(z) + .02)], z - .01, z + .01, PAINT, "xy", .002)
     for s in (-1, 1):
         plate(p, [(2.57, pz - .2), (2.57, pz + .2), (py + .03, pz + .09), (py - .05, pz + .07), (py - .085, pz), (py - .05, pz - .07), (py + .03, pz - .09)], s * .17 - .015, s * .17 + .015, PAINT)
         for z in (-.2, -.07, .07, .2): bolt(p, (s * .205, 2.55, pz + z), (0, -1, 0), .010)
         lathe(p, [(0, .08), (.012, .08), (.018, .073)], STEEL, (s * .185, py, pz), (s, 0, 0), 30); lathe(p, [(0, .044), (.03, .044), (.036, .038)], STEEL, (s * .203, py, pz), (s, 0, 0), 6)
-        plate(p, rounded(.22, .34, .02, 4, (s * RAM_X, rz)), 2.888, 2.93, PAINT, "xz", .003)
+        plate(p, rounded(.22, .34, .02, 4, (s * RAM_X, rz)), 2.888, 2.985, PAINT, "xz", .003)
         for dx in (-.052, .052): plate(p, [(2.9, rz - .12), (2.9, rz + .12), (ry + .02, rz + .055), (ry - .035, rz + .03), (ry - .05, rz), (ry - .035, rz - .03), (ry + .02, rz - .055)], s * RAM_X + dx - .009, s * RAM_X + dx + .009, PAINT)
         pin(p, (s * RAM_X, ry, rz), (1, 0, 0), .16, .02)
         for dx in (-1, 1): lathe(p, [(0, .03), (.012, .03)], STEEL, (s * RAM_X + dx * .062, ry, rz), (dx, 0, 0), 6)
         hose(p, [(s * .09, 2.86, .62), (s * .16, 2.86, .5), (s * .2, 2.86, .25), (s * RAM_X, ry + .06, rz + .22)], .009, STEEL, 10, 6)
-    pin(p, (0, py, pz), (1, 0, 0), .4, .042); box(p, (-.105, 2.81, .6), (.105, 2.93, .96), STEEL, .012)
+    pin(p, (0, py, pz), (1, 0, 0), .4, .042); box(p, (-.105, 2.81, .6), (.105, 2.985, .96), STEEL, .012)
     return p
 
 
